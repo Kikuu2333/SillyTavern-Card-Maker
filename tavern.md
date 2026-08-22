@@ -1,0 +1,282 @@
+# SillyTavern Card Maker — 技术维护文档
+
+> 版本：0.10.1（2026-08-16）· 本文档供后续维护与功能更新使用。
+> 需求总纲见《SillyTavern AI 制卡工具——程序开发总提示词.md》。
+
+---
+
+## 1. 项目概述
+
+本地运行的 Windows 桌面工具：通过 AI 聊天辅助制作 SillyTavern 角色卡、世界书、预设与 JSON，导出可直接导入 SillyTavern 的 JSON。
+
+- **无服务器 / 无账号 / 无云同步**，数据全部在本机
+- 核心工作流：设计聊天 → 正式生成（AI 返回 JSON 自动填表）→ 聊天局部修改（只动指定字段）→ 导出
+- 最高优先级约束（需求文档八十）：**AI 只修改用户明确要求修改的字段，且必须基于表单当前实际内容**（不覆盖手改）
+
+### 技术栈
+
+| 层 | 技术 |
+|---|---|
+| 桌面外壳 | Tauri 2（Rust 侧仅注册插件，无业务代码） |
+| 前端 | React 19 + TypeScript + Vite 7 |
+| 样式 | Tailwind CSS v4（`@tailwindcss/vite` 插件，无 config 文件，主题走 CSS 变量） |
+| 包管理 | pnpm 11（`pnpm-workspace.yaml` 中 `allowBuilds: esbuild`） |
+| 网络 | `@tauri-apps/plugin-http`（Rust 侧请求，**无 CORS 限制**，兼容任意中转站） |
+| 文件 | `plugin-dialog` + `plugin-fs`（原生打开/保存对话框） |
+
+### 常用命令
+
+```bash
+pnpm install            # 安装依赖
+pnpm dev                # 仅浏览器调试（CORS 由浏览器决定，仅辅助）
+pnpm tauri dev          # 桌面开发模式（主要开发方式）
+pnpm build              # tsc 类型检查 + vite 构建（提交前必跑）
+pnpm test:converter     # ST JSON 转换器回归测试（test/roundtrip.mjs，11 项断言）
+pnpm tauri build        # 打包 NSIS 安装版
+```
+
+**环境坑（重要）**：
+- `cargo` 不在默认 PATH：shell 里先 `export PATH="$HOME/.cargo/bin:$PATH"`
+- pnpm 11 的构建脚本批准必须写在 `pnpm-workspace.yaml`（`allowBuilds`），package.json 的 `pnpm` 字段无效
+- 首次 Rust 编译约 27 分钟（crates.io 下载慢），之后增量秒级
+- **改 hooks/多文件后热更新可能半新半旧引发诡异状态，维护时改完最好杀掉 card-maker.exe 重启 tauri dev**
+
+---
+
+## 2. 目录结构
+
+```
+├─ public/fonts/            # Anthropic Sans / Serif 官方 ttf
+├─ src/
+│  ├─ ai/
+│  │  ├─ types.ts           # ApiProfile / ProviderType / FeatureKey / newApiProfile / normalizeApiProfiles
+│  │  ├─ http.ts            # httpRequest（超时+错误提取）、httpError（401/429 中文提示）
+│  │  ├─ chat.ts            # chatStream 统一聊天（三 provider 请求构建 + SSE + 非流式降级）
+│  │  ├─ sse.ts             # SSE 行解析 consumeSse + extractDelta（三格式）
+│  │  ├─ provider.ts        # testProfileConnection(profile, model?) / listProfileModels
+│  │  ├─ prompts.ts         # 全部内置提示词：FEATURE_SYSTEM_PROMPTS + 各功能 generate/modify 规则 + 字段级修改 prompt + getBasePrompt
+│  │  └─ providers/         # openai.ts / gemini.ts / anthropic.ts（testConnection + listModels）
+│  ├─ components/
+│  │  ├─ ChatPanel.tsx      # 通用聊天面板（三模式 + 附件 + Skill + 布局，见 §5）
+│  │  └─ LoadingIndicator.tsx # 9 种等待特效 + 主题映射
+│  ├─ features/
+│  │  ├─ character/         # characterContext.tsx（Provider+Controller）、useCharacterCards.ts
+│  │  ├─ worldbook/         # worldbookContext.tsx、useWorldBook.ts
+│  │  ├─ preset/            # presetContext.tsx（含状态管理，无单独 hook 文件）
+│  │  └─ chat/              # useChat.ts（消息/流式/停止/重新生成/持久化）
+│  ├─ pages/                # CharacterPage / WorldBookPage / PresetPage / JsonPage / SettingsPage
+│  ├─ sillytavern/          # character.ts / worldbook.ts / preset.ts（导入导出转换器，见 §4）
+│  ├─ storage/
+│  │  ├─ workspace.ts       # Workspace 接口 + 所有设置类型 + 读写/串行写队列
+│  │  └─ workspaceContext.tsx # 全局共享状态（profiles/主题/字体/skills/提示词），见 §3
+│  ├─ styles/global.css     # Tailwind + @font-face + 9 主题 + 字体区 + 特效动画 + 组件类
+│  ├─ types/                # index.ts（PageId/PAGES）、character.ts、worldbook.ts、preset.ts
+│  └─ utils/                # json.ts（容错解析）、fileio.ts（对话框+浏览器降级）、id.ts
+├─ src-tauri/
+│  ├─ Cargo.toml            # crate: card-maker / lib: card_maker_lib，version 与 package.json 同步
+│  ├─ tauri.conf.json       # productName、窗口 1440×900、devUrl :1420、bundle targets ["nsis"]
+│  ├─ capabilities/default.json # core+opener+dialog+http+fs 权限（http scope **，fs scope **）
+│  └─ src/{main.rs, lib.rs} # 仅注册 4 个插件，无业务命令
+└─ test/roundtrip.mjs       # 转换器回归测试（esbuild bundle 后 node 运行）
+```
+
+---
+
+## 3. 状态管理与持久化
+
+### 3.1 workspace.json（唯一持久化文件）
+
+位置：`%APPDATA%/com.cardmaker.dev/workspace.json`（`appDataDir()`）。
+
+```ts
+interface Workspace {
+  character?: unknown;              // 旧版单卡（只读迁移）
+  characters?: CharacterCard[];     // 多角色卡
+  activeCharacterId?: string;
+  worldbook?: unknown;              // 旧版单本（只读迁移）
+  worldbooks?: WorldBook[];
+  activeWorldBookId?: string;
+  preset?: unknown;                 // 旧版单个（只读迁移）
+  presets?: Preset[];
+  activePresetId?: string;
+  jsonData?: string;                // JSON 工具页内容
+  apiProfiles?: ApiProfile[];       // API 配置（含 models 数组）
+  activeProfileIds?: Partial<Record<FeatureKey, string>>;  // 值格式 "profileId::model"
+  chats?: Partial<Record<FeatureKey, ChatMessage[]>>;      // 四页独立聊天
+  prompts?: Partial<Record<FeatureKey, string>>;           // 用户自定义内置提示词
+  skills?: Skill[];                 // Skill 库（可复用提示词片段）
+  activeSkills?: Partial<Record<FeatureKey, string[]>>;    // 每聊天启用的 skill
+  settings?: AppSettings;           // theme / loadingEffect / fonts
+}
+```
+
+**写机制（storage/workspace.ts）**：内存 cache + **串行写队列**（`updateWorkspace` 把快照排进 Promise 链）。多模块并发更新互不覆盖（各自只 patch 自己的 key；chats 这类 Record 类型更新前先 `loadWorkspace()` 拿最新再合并）。
+
+**读取**：`loadWorkspace()` 返回 cache（首次从磁盘读）。`WorkspaceProvider` **加载完成前不渲染子树**（显示「正在加载工作区…」）——防竞态：用户刚添加的数据被迟到的加载覆盖（历史 bug，已修）。
+
+**迁移规则**：旧单数字段（character/worldbook/preset）仅在对应数组为空时转成列表第一项；`normalizeApiProfiles` 把旧 `model: string` 转 `models: string[]`；卡/条目缺 id 时 `genId()` 兜底，重复 id 去重。
+
+### 3.2 Provider 结构（两层）
+
+```
+WorkspaceProvider（全局：profiles/主题/字体/skills/自定义提示词）
+ ├─ CharacterProvider（useCharacterCards + controller + 撤销栈）
+ │   └─ WorldBookProvider
+ │       └─ PresetProvider
+ │           └─ App
+```
+
+- 页面私有编辑状态在各 Provider 的 hook 里（500ms debounce 自动保存）
+- **所有页面与 ChatPanel 常驻挂载、`hidden` 切换**（App.tsx）——切页面/换模型聊天记录不丢、流式不中断；每个 feature 一个独立 ChatPanel 实例
+
+### 3.3 Controller 模式（核心抽象）
+
+```ts
+interface ChatPanelController {
+  phase: "design" | "ready";   // ready = 已有生成内容，普通聊天自动转修改模式
+  systemFor(mode: "chat"|"generate"|"modify"): string;
+  applyAiJson(obj, mode): { ok: boolean; message: string };
+}
+```
+
+ChatPanel 接收可选 `controller`（character/worldbook/preset 各自提供）。新增功能页复用此模式即可接入三阶段聊天。systemFor = `getBasePrompt(customPrompts, feature)`（用户自定义优先）+ 阶段规则（程序拼接，用户改不了硬约束）。
+
+---
+
+## 4. SillyTavern JSON 转换（sillytavern/）
+
+> 改这里**必须跑 `pnpm test:converter`**；新增格式先查官方文档/实际文件，不凭记忆猜字段。
+
+### 4.1 角色卡 character.ts
+
+- **导入**：V1 平铺 / V2（`spec: chara_card_v2`）/ V3 宽容解析；`data` 字段优先、根级副本兜底；`data` 内未知字段（nickname/character_book 等）存 `extra`，`data.extensions` 存 `extensions`
+- **导出**：V2 双写 = 根级平铺（V1 兼容副本）+ 完整 `data`，与 ST 自身导出一致；tags/alternate_greetings 清理空项；extra/extensions 写回（**未知字段永不丢**，需求六十五）
+- 内部模型 `CharacterCard` 含 `id`（内部用，导出时天然排除——build 显式列字段）
+
+### 4.2 世界书 worldbook.ts
+
+- **导入**：`entries` 对象形式（ST 标准 `{"0": {...}}`）/ 数组 / 顶层即数组都支持；`key`→keys、`disable`→enabled（反向）、`position` 0/1→before/after；条目未知字段存 extra
+- **导出**：ST 原生字段名（`key`/`disable`/`order`/`position`/`keysecondary`）+ uid 索引 + extra 写回
+- AI 辅助：`parseAiEntries`（generate/modify 解析）、`entryPatchFromAi`（单条 patch 提取）
+
+### 4.3 预设 preset.ts（Chat Completion Preset）
+
+- **导入**：`prompts[]` 按 `prompt_order`（优先 character_id 100000）展开为有序列表；marker 条目（chatHistory）只读保留；不在 order 中的追加且默认禁用；顶层未知字段（chat_completion_source 等）与 Prompt 级未知字段（injection_position 等）存 extra
+- **导出**：按内部顺序重建 `prompts` + `prompt_order` + extra 写回；参数 temperature/top_p/max_tokens 空时用 ST 默认
+- AI 修改按 **Prompt name 匹配**（identifier 不可预测）
+
+---
+
+## 5. 聊天面板（ChatPanel）与 AI 调用
+
+### 5.1 布局（按 0.10.1 定稿）
+
+- **顶部**：状态徽章（左）+ **⚙ 提示词按钮（绝对定位居中，`.btn` 同款样式）**
+- 提示词展开面板：编辑 + 恢复默认
+- **消息区**：气泡列表（用户左 accent、AI 右、错误红）、近底部自动跟随（向上翻阅不强拉）、流式尾部光标、空内容时显示 LoadingIndicator；Skill / 插件面板以绝对覆盖层弹出
+- **底部**：工具行（**模型下拉（最左，optgroup 按配置分组）+ 📎文件 + 🔌插件（占位）+ 🧩Skill + 附件 chips**）→ 输入框 → 动作行（清空/正式生成/↻/发送 或 ⏹停止）
+- 整个面板根节点挂 `chat-font-zone`（**聊天字体覆盖全区**）
+
+### 5.2 三模式（mode）
+
+| mode | 触发 | system | 响应处理 |
+|---|---|---|---|
+| chat | 普通发送（phase=design） | 基础提示词 | 流式自然语言 |
+| generate | [正式生成]/[重新生成全部]（ready 时 confirm） | 基础 + generate 规则 | 流式收完 → tryParseJsonObject → applyAiJson 填表；失败显示原始回复 |
+| modify | 普通发送（phase=ready） | 基础 + modify 规则 + **当前表单 JSON**（基于实际内容） | 解析 → 只 patch 返回的字段 |
+
+**注入链**：`system = systemFor(mode) + buildExtraSystem()`，后者拼「已启用的 Skill」+「附件文件内容」（每文件截 2 万字符）。
+
+### 5.3 useChat（features/chat/useChat.ts）
+
+- send / runFromHistory（生成用，不追加 user 消息）/ stop（AbortController）/ regenerate / clear
+- 流式 delta 追加到最后一条 assistant；abort 保留已生成部分；错误替换为红色消息
+- 持久化：500ms debounce，与其他 feature 按 key 合并写 chats
+- `finalize` 回调：结构化模式收尾（解析+应用+替换气泡为结果摘要，原始 JSON 不入历史，避免污染后续上下文）
+
+### 5.4 AI 请求层（ai/chat.ts）
+
+- `chatStream({profile, model, system, messages, signal, onDelta})`
+- 三 provider 请求体各自构建；温度/max_tokens 取 profile 设置（Anthropic 必带 max_tokens 默认 4096）
+- **流式**：`stream:true` + SSE 解析（ai/sse.ts：openai `choices[0].delta.content`、gemini `candidates[0].content.parts`、anthropic `content_block_delta.delta.text`）
+- **非流式降级**：响应 content-type 非 `text/event-stream`（服务端忽略 stream 参数）→ 按 JSON 解析全文一次性 onDelta
+- 错误：401/429 附加中文提示；`extractErrorMessage` 从响应体提取真实原因且**绝不包含 API Key**
+
+---
+
+## 6. API 配置（SettingsPage → API 配置）
+
+- 多 Profile：名称/类型（OpenAI Compatible、Gemini、Anthropic）/Base URL（切类型自动换默认值）/API Key（密码框+👁）/models 列表/Temperature/MaxTokens
+- **每个 model 行**：输入框（~55% 宽）+ `⚡测试` 按钮（单独测试该模型，成功显示 `✓ 延迟ms` 绿色、失败红 ✗ 悬停看原因）+ × 删除；`⟳ 一键获取模型`（openai `GET /models`、gemini `/v1beta/models` 去 `models/` 前缀、anthropic `/v1/models`，追加去重）
+- 模型选择值格式：`"profileId::model"`（存 activeProfileIds，兼容旧纯 profileId 值→自动映射第一个模型）
+
+---
+
+## 7. 主题 / 字体 / 特效系统
+
+### 7.1 主题（9 种）
+
+- 实现：global.css 中 `@theme` 定义暗色 token；`html.light/claude/gemini/openai/steam/battlenet/telegram/wechat` 各自覆盖 `--color-*` 变量（Tailwind v4 工具类引用这些变量，覆盖即生效）
+- 常量：`ThemeId` + `THEME_LABELS`（storage/workspace.ts）；`applyThemeClass` 增删 html class
+- 入口：顶部**下拉选择**（setTheme）+ **循环按钮**（toggleTheme，行为保留）+ 设置页按钮
+- 配色要点：claude=#faf9f5+橙 #c96442（对齐 anthropic style.md）、steam 深蓝 #66c0f4、wechat 绿 #07c160 等
+
+### 7.2 字体（三区独立）
+
+- 字体文件：public/fonts/anthropic-{sans,serif}.ttf，`@font-face` 注册；中文自动回退雅黑
+- `FontConfig { family: default|anthropic-sans|anthropic-serif; size; bold; italic; shadow }` × system/chat/body
+- **生效机制（关键）**：workspaceContext effect 把配置写到 documentElement 的 CSS 变量（`--font-{zone}[-size/-weight/-style/-shadow]`，空值 removeProperty）
+  - **系统字号 = `html { font-size: var(--font-system-size, 16px) }`** —— rem 基准，改它全界面（含 Tailwind rem 值）等比缩放
+  - **chat/body 区**：非 layer 规则 `.chat-font-zone, .chat-font-zone *` 直接覆盖所有子元素（优先级恒高于 Tailwind utilities）；变量空值→invalid at computed time→unset→继承回落
+- UI：设置 → 界面与字体（含实时预览）
+
+### 7.3 等待特效（9 种）
+
+- `LoadingEffect = "auto" | claude | opencode | gemini | openai | steam | battlenet | telegram | wechat`（`LOADING_EFFECT_LABELS`）
+- `LoadingIndicator {effect, theme}`：auto 时按 `THEME_EFFECT` 映射（dark→三点、light→细环、其余各自品牌风）
+- CSS 动画全在 global.css（`stcm-loader-*` / `stcm-dots` / `stcm-spin` 等）；opencode 盲文帧用 React state 轮换
+
+---
+
+## 8. 文件附件 / Skill / 插件
+
+- **📎 文件**：`importTextFile([])` 任意文件 → ChatPanel state `attachments`（chips 展示可删）→ 发送/生成时注入 system；>500KB 拒绝、每文件注入截 2 万字符
+- **🧩 Skill**：`workspace.skills`（id/name/content 全局库，面板内增删改）+ `activeSkills[feature]`（每聊天勾选启用）→ 注入 system
+- **🔌 插件**：占位面板（规划：自定义转换器/导出增强/工具调用）——**不要假装实现了**
+
+---
+
+## 9. Tauri 侧
+
+- `lib.rs`：注册 opener/dialog/fs/http 四插件，**无业务命令**（保持 Rust 最薄）
+- capabilities：`http:default` + scope `https://**`/`http://**`；fs 读写文本 + mkdir/exists + scope `**`；dialog 默认
+- 版本号三处同步：package.json / tauri.conf.json / Cargo.toml（当前 0.10.1）
+- 打包：`bundle.targets: ["nsis"]` → `src-tauri/target/release/bundle/nsis/SillyTavern Card Maker_0.10.1_x64-setup.exe`
+
+---
+
+## 10. 已修复的关键 Bug（防止回归）
+
+| Bug | 根因 | 修复 |
+|---|---|---|
+| 刚加的 API 配置消失 | 异步加载完成后覆盖新状态 | Provider ready 门控，加载完才渲染 |
+| 两张角色卡变一样 | 旧数据无 id，`<option>` 无 value 时浏览器用文本当值→名字被当 id 查找→永远显示第一张 | 加载时补 id/去重；selectCard 拒绝非存在 id；下拉绑定 activeCard.id |
+| 删除一张卡全没了 | setState updater 内嵌套另一个 setState（React 反模式）+ 空态判断过宽 | 事件处理器里算好完整状态再 set；activeCard 兜底 cards[0]；空态仅 length===0 |
+| 字号设置不生效 | 大量元素带 text-* 固定字号压过 body 继承 | 系统字号挂 html rem 基准；区域用非 layer 通配规则强制覆盖 |
+| 导入后旧列表被替换 | importToActive 无当前卡时 setCards([imported]) | 改为追加 |
+
+## 11. Future Ideas（未实现，勿顺手做）
+
+- Monaco Editor 替换 JSON 页文本区（体积大暂缓）
+- 插件框架（转换器/导出模板/工具调用）
+- 多作品项目管理、世界书条目拖拽排序
+- API Key 系统安全存储（当前明文在本地 workspace.json，符合需求文档第一版降级方案；**任何日志/错误/AI prompt 不得输出 Key**）
+
+## 12. 维护守则
+
+1. 改 `sillytavern/` 任何转换逻辑 → 先加 roundtrip.mjs 断言再改，`pnpm test:converter` 必须过
+2. 改 hooks / 多文件结构性代码 → 重启应用再测（别信 HMR）
+3. 新增功能页接入 AI 聊天 → 实现 `ChatPanelController` 传给对应 ChatPanel 即可获得三模式
+4. 新增主题 → global.css 加 `html.<id>` 块 + ThemeId/THEME_LABELS/applyThemeClass/THEME_EFFECT 四处同步
+5. 涉及 workspace 新字段 → 在 Workspace 接口加可选字段 + 加载时 normalize 兜底 + 旧数据迁移路径
+6. 提交前：`pnpm build`（含 tsc）零错误

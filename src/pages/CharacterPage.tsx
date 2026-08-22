@@ -1,0 +1,520 @@
+import { useState, type ReactNode } from "react";
+import { useCharacterCtx } from "../features/character/characterContext";
+import { useWorkspace } from "../storage/workspaceContext";
+import { characterCardToJsonText } from "../sillytavern/character";
+import { importTextFile, exportTextFile, exportBinaryFile } from "../utils/fileio";
+import { buildPngCard } from "../utils/pngcard";
+import LinkPanel from "../components/LinkPanel";
+
+const STATUS_LABEL = {
+  designing: "设计中",
+  generated: "已生成",
+  modified: "已修改",
+} as const;
+
+export default function CharacterPage() {
+  const {
+    cards,
+    activeCard,
+    activeId,
+    status,
+    savedAt,
+    selectCard,
+    updateActive,
+    addCard,
+    removeActive,
+    duplicateCard,
+    importToActive,
+  } = useCharacterCtx();
+  const { pushSnapshot } = useWorkspace();
+  const [showJson, setShowJson] = useState(false);
+  const [linkOpen, setLinkOpen] = useState(false);
+  const [error, setError] = useState("");
+
+  if (!cards) return null;
+
+  if (cards.length === 0 || !activeCard) {
+    return (
+      <div className="flex h-full flex-col items-center justify-center gap-4">
+        <p className="text-sm text-muted">还没有角色卡</p>
+        <button className="btn btn-primary" onClick={addCard}>
+          + 新建角色卡
+        </button>
+      </div>
+    );
+  }
+
+  const hasContent =
+    activeCard.name.trim() !== "" || activeCard.description.trim() !== "";
+
+  const cardLabel = (c: { name: string }, i: number) =>
+    c.name.trim() || `未命名角色 ${i + 1}`;
+
+  const handleImport = async () => {
+    if (hasContent && !window.confirm("导入将替换当前这张卡的内容，是否继续？"))
+      return;
+    try {
+      const file = await importTextFile(["json"]);
+      if (!file) return;
+      importToActive(file.text);
+      setError("");
+    } catch (e) {
+      setError(`导入失败：${e instanceof Error ? e.message : String(e)}`);
+    }
+  };
+
+  const handleExport = async () => {
+    // 导出前预检：关键字段为空时提醒（需求：防半成品卡进 ST）
+    const missing: string[] = [];
+    if (!activeCard.name.trim()) missing.push("角色名称");
+    if (!activeCard.description.trim()) missing.push("描述");
+    if (!activeCard.first_mes.trim()) missing.push("首条消息");
+    if (
+      missing.length &&
+      !window.confirm(
+        `以下关键字段仍为空：${missing.join("、")}。\n确定仍要导出吗？`,
+      )
+    )
+      return;
+    try {
+      const name = (activeCard.name.trim() || "character") + ".json";
+      await exportTextFile(name, characterCardToJsonText(activeCard));
+      setError("");
+    } catch (e) {
+      setError(`导出失败：${e instanceof Error ? e.message : String(e)}`);
+    }
+  };
+
+  const handleExportPng = async () => {
+    const missing: string[] = [];
+    if (!activeCard.name.trim()) missing.push("角色名称");
+    if (!activeCard.first_mes.trim()) missing.push("首条消息");
+    if (
+      missing.length &&
+      !window.confirm(`以下关键字段仍为空：${missing.join("、")}。\n确定仍要导出吗？`)
+    )
+      return;
+    try {
+      const png = await buildPngCard(
+        activeCard.name,
+        characterCardToJsonText(activeCard),
+      );
+      await exportBinaryFile((activeCard.name.trim() || "character") + ".card.png", png);
+      setError("");
+    } catch (e) {
+      setError(`PNG 导出失败：${e instanceof Error ? e.message : String(e)}`);
+    }
+  };
+
+  const handleRemove = () => {
+    const idx = cards.findIndex((c) => c.id === activeId);
+    if (
+      hasContent &&
+      !window.confirm(
+        `确定删除「${cardLabel(activeCard, idx)}」吗？此操作不可撤销。`,
+      )
+    )
+      return;
+    removeActive();
+  };
+
+  const set =
+    (field: string) => (v: string) => updateActive({ [field]: v } as never);
+  const card = activeCard;
+
+  return (
+    <div className="flex h-full min-h-0 flex-col">
+      <div className="flex h-12 shrink-0 flex-nowrap items-center gap-2 overflow-x-auto border-b border-border bg-panel px-4">
+        <button className="btn" onClick={addCard} title="新建角色卡（不删除已有卡）">
+          新建
+        </button>
+        <select
+          className="max-w-[200px] truncate rounded-md border border-border bg-panel-2 px-2 py-1.5 text-sm font-medium text-text"
+          value={activeCard.id}
+          onChange={(e) => selectCard(e.target.value)}
+          title="切换角色卡（新建不会删除已有卡片）"
+        >
+          {cards.map((c, i) => (
+            <option key={c.id} value={c.id}>
+              {cardLabel(c, i)}
+            </option>
+          ))}
+        </select>
+        <span className="rounded bg-panel-2 px-2 py-0.5 text-xs text-muted">
+          {STATUS_LABEL[status]}
+        </span>
+        <button className="btn btn-ghost" onClick={() => setLinkOpen(true)} title="与世界观/预设联动绑定">
+          🔗 联动
+        </button>
+        <button
+          className="btn btn-ghost"
+          onClick={() =>
+            pushSnapshot(
+              "character",
+              activeCard.id,
+              `「${activeCard.name.trim() || "未命名"}」手动存档`,
+              { targetId: activeCard.id, card: activeCard },
+              "manual",
+            )
+          }
+          title="手动保存当前内容到存档（每张卡保留最新一份手动存档）"
+        >
+          💾 存档
+        </button>
+        <button className="btn" onClick={() => duplicateCard(activeCard.id)} title="复制当前卡">
+          复制
+        </button>
+        <span className="hidden whitespace-nowrap text-xs text-muted lg:inline">
+          {savedAt
+            ? `已自动保存 ${savedAt.toLocaleTimeString("zh-CN", { hour12: false })}`
+            : "修改后自动保存"}
+        </span>
+        <div className="flex-1" />
+        <button className="btn" onClick={() => void handleImport()}>
+          导入JSON
+        </button>
+        <button className="btn" onClick={() => setShowJson(true)}>
+          查看JSON
+        </button>
+        <button className="btn btn-primary" onClick={() => void handleExport()}>
+          导出JSON
+        </button>
+        <button className="btn" onClick={() => void handleExportPng()} title="导出 SillyTavern 通用 PNG 角色卡">
+          导出PNG
+        </button>
+        <button className="btn text-danger" onClick={handleRemove} title="删除当前卡">
+          删除
+        </button>
+      </div>
+
+      {error && (
+        <div className="border-b border-border bg-danger/10 px-4 py-2 text-xs text-danger">
+          {error}
+        </div>
+      )}
+
+      <div className="min-h-0 flex-1 overflow-y-auto p-4">
+        <div className="mx-auto max-w-3xl space-y-5 pb-8 xl:max-w-4xl 2xl:max-w-5xl">
+          <Field label="角色名称 name" hint="单行" aiField="name">
+            <input
+              className="input"
+              value={card.name}
+              onChange={(e) => set("name")(e.target.value)}
+              placeholder="角色名字"
+            />
+          </Field>
+
+          <Field
+            label="描述 description"
+            hint="外貌、身份、背景、基本人物信息"
+            aiField="description"
+          >
+            <textarea
+              className="textarea"
+              rows={7}
+              value={card.description}
+              onChange={(e) => set("description")(e.target.value)}
+              placeholder="角色的外貌、身份、背景……"
+            />
+          </Field>
+
+          <Field label="性格 personality" aiField="personality">
+            <textarea
+              className="textarea"
+              rows={4}
+              value={card.personality}
+              onChange={(e) => set("personality")(e.target.value)}
+              placeholder="角色性格……"
+            />
+          </Field>
+
+          <Field label="场景 scenario" hint="对话发生的背景场景" aiField="scenario">
+            <textarea
+              className="textarea"
+              rows={3}
+              value={card.scenario}
+              onChange={(e) => set("scenario")(e.target.value)}
+              placeholder="场景……"
+            />
+          </Field>
+
+          <Field label="首条消息 first_mes" hint="角色发出的第一条消息" aiField="first_mes">
+            <textarea
+              className="textarea"
+              rows={9}
+              value={card.first_mes}
+              onChange={(e) => set("first_mes")(e.target.value)}
+              placeholder="第一句话……"
+            />
+          </Field>
+
+          <Field
+            label="示例对话 mes_example"
+            hint={'对话示例，使用 <START> 分隔多组，格式如：\n{{user}}: 你好\n{{char}}: ……'}
+            aiField="mes_example"
+          >
+            <textarea
+              className="textarea"
+              rows={7}
+              value={card.mes_example}
+              onChange={(e) => set("mes_example")(e.target.value)}
+              placeholder={'<START>\n{{user}}: …\n{{char}}: …'}
+            />
+          </Field>
+
+          <details className="card group">
+            <summary className="cursor-pointer select-none px-4 py-3 text-sm font-medium text-muted hover:text-text">
+              <span className="mr-1 inline-block transition-transform group-open:rotate-90">▶</span>
+              高级设置（system_prompt / tags / 备选开场白 等）
+            </summary>
+            <div className="space-y-5 border-t border-border p-4">
+              <Field label="System Prompt system_prompt" hint="留空则使用用户设置" aiField="system_prompt">
+                <textarea
+                  className="textarea"
+                  rows={3}
+                  value={card.system_prompt}
+                  onChange={(e) => set("system_prompt")(e.target.value)}
+                />
+              </Field>
+              <Field label="Post History Instructions post_history_instructions" aiField="post_history_instructions">
+                <textarea
+                  className="textarea"
+                  rows={3}
+                  value={card.post_history_instructions}
+                  onChange={(e) => set("post_history_instructions")(e.target.value)}
+                />
+              </Field>
+              <Field label="创作者备注 creator_notes" hint="不会进入 Prompt" aiField="creator_notes">
+                <textarea
+                  className="textarea"
+                  rows={2}
+                  value={card.creator_notes}
+                  onChange={(e) => set("creator_notes")(e.target.value)}
+                />
+              </Field>
+              <Field label="标签 tags" hint="逗号分隔" aiField="tags">
+                <input
+                  className="input"
+                  value={card.tags.join(", ")}
+                  onChange={(e) =>
+                    updateActive({
+                      tags: e.target.value.split(/[,，]/).map((t) => t.trim()),
+                    })
+                  }
+                  placeholder="原创, 赛博朋克"
+                />
+              </Field>
+
+              <div>
+                <div className="mb-1 flex items-center justify-between">
+                  <span className="text-xs font-medium text-muted">
+                    备选开场白 alternate_greetings
+                  </span>
+                  <button
+                    className="btn btn-ghost"
+                    onClick={() =>
+                      updateActive({
+                        alternate_greetings: [...card.alternate_greetings, ""],
+                      })
+                    }
+                  >
+                    + 添加
+                  </button>
+                </div>
+                {card.alternate_greetings.length === 0 && (
+                  <p className="text-xs text-muted">暂无备选开场白。</p>
+                )}
+                <div className="space-y-2">
+                  {card.alternate_greetings.map((g, i) => (
+                    <div key={i} className="flex items-start gap-2">
+                      <textarea
+                        className="textarea"
+                        rows={3}
+                        value={g}
+                        onChange={(e) => {
+                          const next = [...card.alternate_greetings];
+                          next[i] = e.target.value;
+                          updateActive({ alternate_greetings: next });
+                        }}
+                        placeholder={`备选开场白 ${i + 1}`}
+                      />
+                      <button
+                        className="btn shrink-0"
+                        onClick={() =>
+                          updateActive({
+                            alternate_greetings: card.alternate_greetings.filter(
+                              (_, j) => j !== i,
+                            ),
+                          })
+                        }
+                      >
+                        删除
+                      </button>
+                    </div>
+                  ))}
+                </div>
+              </div>
+
+              <div className="grid grid-cols-2 gap-4">
+                <Field label="创作者 creator" aiField="creator">
+                  <input
+                    className="input"
+                    value={card.creator}
+                    onChange={(e) => set("creator")(e.target.value)}
+                  />
+                </Field>
+                <Field label="角色版本 character_version" aiField="character_version">
+                  <input
+                    className="input"
+                    value={card.character_version}
+                    onChange={(e) => set("character_version")(e.target.value)}
+                  />
+                </Field>
+              </div>
+            </div>
+          </details>
+        </div>
+      </div>
+
+      {showJson && (
+        <JsonPreview
+          json={characterCardToJsonText(card)}
+          onClose={() => setShowJson(false)}
+        />
+      )}
+      {linkOpen && (
+        <LinkPanel
+          self={{ kind: "character", id: card.id }}
+          selfLabel={`角色卡「${card.name.trim() || "未命名"}」`}
+          onClose={() => setLinkOpen(false)}
+        />
+      )}
+    </div>
+  );
+}
+
+function Field({
+  label,
+  hint,
+  aiField,
+  children,
+}: {
+  label: string;
+  hint?: ReactNode;
+  /** 支持字段级 AI 修改的字段名 */
+  aiField?: string;
+  children: ReactNode;
+}) {
+  const { modifyField } = useCharacterCtx();
+  const [open, setOpen] = useState(false);
+  const [instr, setInstr] = useState("");
+  const [busy, setBusy] = useState(false);
+  const [msg, setMsg] = useState<{ ok: boolean; text: string } | null>(null);
+
+  const run = async () => {
+    if (!aiField || !instr.trim() || busy) return;
+    setBusy(true);
+    setMsg(null);
+    const res = await modifyField(aiField, instr.trim());
+    setBusy(false);
+    setMsg({ ok: res.ok, text: res.message });
+    if (res.ok) {
+      setOpen(false);
+      setInstr("");
+    }
+  };
+
+  return (
+    <div>
+      <div className="flex items-center justify-between gap-2">
+        <span className="label">
+          {label}
+          {hint && (
+            <span className="ml-2 whitespace-pre-line font-normal text-muted/70">{hint}</span>
+          )}
+        </span>
+        {aiField && (
+          <button
+            className="shrink-0 text-xs text-accent hover:underline"
+            onClick={() => {
+              setOpen((v) => !v);
+              setMsg(null);
+            }}
+          >
+            AI修改
+          </button>
+        )}
+      </div>
+      {children}
+      {open && aiField && (
+        <div className="mt-2 space-y-2 rounded-md border border-accent/30 bg-accent/5 p-2">
+          <textarea
+            className="textarea resize-none"
+            rows={2}
+            value={instr}
+            onChange={(e) => setInstr(e.target.value)}
+            placeholder="你希望 AI 如何修改这个字段？例如：更傲娇一些，但不要恶毒"
+            autoFocus
+          />
+          <div className="flex justify-end gap-2">
+            <button
+              className="btn btn-ghost"
+              onClick={() => {
+                setOpen(false);
+                setInstr("");
+                setMsg(null);
+              }}
+            >
+              取消
+            </button>
+            <button className="btn btn-primary" disabled={busy} onClick={() => void run()}>
+              {busy ? "修改中…" : "执行"}
+            </button>
+          </div>
+        </div>
+      )}
+      {msg && (
+        <div className={"mt-1 text-xs " + (msg.ok ? "text-emerald-400" : "text-danger")}>
+          {msg.text}
+        </div>
+      )}
+    </div>
+  );
+}
+
+function JsonPreview({ json, onClose }: { json: string; onClose: () => void }) {
+  const [copied, setCopied] = useState(false);
+  return (
+    <div
+      className="fixed inset-0 z-50 flex items-center justify-center bg-black/60 p-6"
+      onClick={onClose}
+    >
+      <div
+        className="card flex h-[80vh] w-full max-w-3xl flex-col overflow-hidden"
+        onClick={(e) => e.stopPropagation()}
+      >
+        <div className="flex h-11 shrink-0 items-center gap-2 border-b border-border px-4">
+          <span className="text-sm font-semibold">角色卡 JSON</span>
+          <div className="flex-1" />
+          <button
+            className="btn"
+            onClick={() => {
+              void navigator.clipboard.writeText(json).then(() => {
+                setCopied(true);
+                window.setTimeout(() => setCopied(false), 1500);
+              });
+            }}
+          >
+            {copied ? "已复制 ✓" : "复制"}
+          </button>
+          <button className="btn" onClick={onClose}>
+            关闭
+          </button>
+        </div>
+        <pre className="min-h-0 flex-1 overflow-auto bg-bg p-4 text-xs leading-relaxed text-text/90">
+          {json}
+        </pre>
+      </div>
+    </div>
+  );
+}

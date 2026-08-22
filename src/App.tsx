@@ -1,0 +1,136 @@
+import { useState } from "react";
+import { PAGES, type PageId } from "./types";
+import ChatPanel from "./components/ChatPanel";
+import CharacterPage from "./pages/CharacterPage";
+import WorldBookPage from "./pages/WorldBookPage";
+import PresetPage from "./pages/PresetPage";
+import ArchivePage from "./pages/ArchivePage";
+import SettingsPage from "./pages/SettingsPage";
+import { useCharacterCtx } from "./features/character/characterContext";
+import { useWorldBookCtx } from "./features/worldbook/worldbookContext";
+import { usePresetCtx } from "./features/preset/presetContext";
+import { useWorkspace } from "./storage/workspaceContext";
+import { THEME_LABELS, type ThemeId } from "./storage/workspace";
+
+function renderPage(page: PageId) {
+  switch (page) {
+    case "character":
+      return <CharacterPage />;
+    case "worldbook":
+      return <WorldBookPage />;
+    case "preset":
+      return <PresetPage />;
+    case "archive":
+      return <ArchivePage />;
+    case "settings":
+      return <SettingsPage />;
+  }
+}
+
+/**
+ * 所有页面常驻（hidden 切换）：聊天记录与流式输出不中断。
+ * 顶部导航：角色卡 / 世界书 / 预设 / 存档 / 设置 + 自动保存时间。
+ */
+export default function App() {
+  const [page, setPage] = useState<PageId>("character");
+  const { theme, toggleTheme, setTheme } = useWorkspace();
+  const character = useCharacterCtx();
+  const worldbook = useWorldBookCtx();
+  const preset = usePresetCtx();
+
+  // 自动保存时间：显示最近一次保存（三个编辑域取最大）
+  const savedTimes = [character.savedAt, worldbook.savedAt, preset.savedAt].filter(
+    (t): t is Date => t instanceof Date,
+  );
+  const latestSaved = savedTimes.length
+    ? new Date(Math.max(...savedTimes.map((t) => t.getTime())))
+    : null;
+
+  return (
+    <div className="flex h-full flex-col bg-bg text-text">
+      <header className="flex h-11 shrink-0 items-center gap-1 border-b border-border bg-panel px-3">
+        <span className="mr-4 text-sm font-semibold tracking-wide text-accent">
+          ST Card Maker
+        </span>
+        <nav className="flex items-center gap-1">
+          {PAGES.map((p) => (
+            <button
+              key={p.id}
+              onClick={() => setPage(p.id)}
+              className={
+                "rounded-md px-3 py-1.5 text-sm transition-colors " +
+                (p.id === page
+                  ? "bg-panel-2 font-medium text-text"
+                  : "text-muted hover:bg-panel-2/60 hover:text-text")
+              }
+            >
+              {p.title}
+            </button>
+          ))}
+        </nav>
+        <div className="flex-1" />
+        {latestSaved && (
+          <span className="hidden whitespace-nowrap text-xs text-muted md:inline">
+            已自动保存{" "}
+            {latestSaved.toLocaleTimeString("zh-CN", { hour12: false })}
+          </span>
+        )}
+        <select
+          className="rounded-md border border-border bg-panel-2 px-2 py-1 text-xs text-muted"
+          value={theme}
+          onChange={(e) => setTheme(e.target.value as ThemeId)}
+          title="选择主题"
+        >
+          {(Object.keys(THEME_LABELS) as ThemeId[]).map((t) => (
+            <option key={t} value={t}>
+              {THEME_LABELS[t]}
+            </option>
+          ))}
+        </select>
+        <button
+          className="rounded-md px-2 py-1 text-xs text-muted transition-colors hover:bg-panel-2 hover:text-text"
+          onClick={toggleTheme}
+          title="循环切换主题"
+        >
+          {THEME_LABELS[theme]}
+        </button>
+      </header>
+
+      <div className="flex min-h-0 flex-1">
+        {PAGES.filter((p) => p.id !== "settings" && p.id !== "archive").map((p) => (
+          <aside
+            key={p.id}
+            className={
+              "w-[38%] min-w-[340px] max-w-[600px] shrink-0 flex-col border-r border-border bg-panel " +
+              (p.id === page ? "flex" : "hidden")
+            }
+          >
+            <ChatPanel
+              page={p}
+              onOpenSettings={() => setPage("settings")}
+              controller={
+                p.id === "character"
+                  ? character.controller
+                  : p.id === "worldbook"
+                    ? worldbook.controller
+                    : p.id === "preset"
+                      ? preset.controller
+                      : undefined
+              }
+            />
+          </aside>
+        ))}
+        {PAGES.map((p) => (
+          <main
+            key={p.id}
+            className={
+              "body-font-zone min-w-0 flex-1 " + (p.id === page ? "block" : "hidden")
+            }
+          >
+            {renderPage(p.id)}
+          </main>
+        ))}
+      </div>
+    </div>
+  );
+}

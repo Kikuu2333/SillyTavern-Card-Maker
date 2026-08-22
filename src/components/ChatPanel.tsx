@@ -1,0 +1,1351 @@
+import { useEffect, useRef, useState } from "react";
+import { createPortal } from "react-dom";
+import { useWorkspace } from "../storage/workspaceContext";
+import type { LinkRef } from "../storage/workspace";
+import {
+  EFFORT_LABELS,
+  PROVIDER_LABELS,
+  type ApiProfile,
+  type FeatureKey,
+  type ReasoningEffort,
+} from "../ai/types";
+import { useChat, type ChatMessage, type FinalizeResult } from "../features/chat/useChat";
+import { tryParseJsonObject } from "../utils/json";
+import { getBasePrompt } from "../ai/prompts";
+import { importTextSources } from "../utils/fileio";
+import { genId } from "../utils/id";
+import LoadingIndicator from "./LoadingIndicator";
+import { useCharacterCtx } from "../features/character/characterContext";
+import { useWorldBookCtx } from "../features/worldbook/worldbookContext";
+import { usePresetCtx } from "../features/preset/presetContext";
+import type { PageMeta } from "../types";
+import type { ChatPanelController } from "../features/character/characterContext";
+
+interface Attachment {
+  id: string;
+  name: string;
+  content: string;
+}
+
+function timeAgo(ts: number): string {
+  const s = Math.floor((Date.now() - ts) / 1000);
+  if (s < 60) return "刚刚";
+  if (s < 3600) return `${Math.floor(s / 60)} 分钟前`;
+  if (s < 86400) return `${Math.floor(s / 3600)} 小时前`;
+  return `${Math.floor(s / 86400)} 天前`;
+}
+
+function fmtMs(ms: number): string {
+  return ms < 1000 ? `${Math.round(ms)}ms` : `${(ms / 1000).toFixed(1)}s`;
+}
+
+function fmtK(n: number): string {
+  return n >= 1_000_000 ? `${(n / 1e6).toFixed(1)}M` : n >= 1000 ? `${(n / 1000).toFixed(1)}K` : String(n);
+}
+
+/** Q 版极简人形图标（内置提示词 / Persona） */
+function PersonaIcon({ className }: { className?: string }) {
+  return (
+    <svg viewBox="0 0 24 24" className={className} fill="currentColor" aria-hidden>
+      <circle cx="12" cy="7.5" r="4" />
+      <path d="M4.5 21c0-4.1 3.4-7 7.5-7s7.5 2.9 7.5 7v1h-15z" />
+    </svg>
+  );
+}
+
+/** 极简线稿灯泡（深度思考） */
+function BulbIcon({ className }: { className?: string }) {
+  return (
+    <svg
+      viewBox="0 0 24 24"
+      className={className}
+      fill="none"
+      stroke="currentColor"
+      strokeWidth="1.5"
+      strokeLinecap="round"
+      strokeLinejoin="round"
+      aria-hidden
+    >
+      <path d="M12 3a6 6 0 0 0-4 10.5c.7.6 1 1.4 1 2.5h6c0-1.1.3-1.9 1-2.5A6 6 0 0 0 12 3z" />
+      <path d="M9.5 19h5M10.5 21.5h3" />
+    </svg>
+  );
+}
+
+/** 文件名显示：超过 15 字截断 */
+function fileName(name: string): string {
+  return name.length > 15 ? name.slice(0, 15) + "…" : name;
+}
+
+/**
+ * 左侧 AI 聊天面板。
+ * 会话侧栏（唯一一条窄栏）= 会话列表 + 消息导航横杠；
+ * 预览浮窗 Portal 到 body，最高层级。
+ */
+export default function ChatPanel({
+  page,
+  onOpenSettings,
+  controller,
+}: {
+  page: PageMeta;
+  onOpenSettings: () => void;
+  controller?: ChatPanelController;
+}) {
+  const feature = page.id as FeatureKey;
+  const {
+    apiProfiles,
+    activeProfileId,
+    setActiveProfile,
+    customPrompts,
+    setCustomPrompt,
+    settings,
+    theme,
+    skills,
+    setSkills,
+    activeSkillIds,
+    toggleSkill,
+    links,
+    effortOf,
+    setEffort,
+    workspaceOf,
+    setWorkspace,
+  } = useWorkspace();
+  const characterCtx = useCharacterCtx();
+  const worldbookCtx = useWorldBookCtx();
+  const presetCtx = usePresetCtx();
+  const {
+    sessions,
+    activeSessionId,
+    messages,
+    streaming,
+    send,
+    runFromHistory,
+    stop,
+    regenerate,
+    editResend,
+    clear,
+    newSession,
+    selectSession,
+    deleteSession,
+  } = useChat(feature);
+  const [input, setInput] = useState("");
+  const [notice, setNotice] = useState("");
+  const [promptOpen, setPromptOpen] = useState(false);
+  const [skillOpen, setSkillOpen] = useState(false);
+  const [sidebarOpen, setSidebarOpen] = useState(false);
+  const [plusOpen, setPlusOpen] = useState(false);
+  const [effortOpen, setEffortOpen] = useState(false);
+  const [attachments, setAttachments] = useState<Attachment[]>([]);
+  const [editingIndex, setEditingIndex] = useState<number | null>(null);
+  const [editingText, setEditingText] = useState("");
+  const [openThinking, setOpenThinking] = useState<Set<number>>(new Set());
+  const [navIdx, setNavIdx] = useState(0);
+  const [highlightId, setHighlightId] = useState<string | null>(null);
+  const [preview, setPreview] = useState<{
+    x: number;
+    y: number;
+    title: string;
+    body: string;
+  } | null>(null);
+  const [workspaceOpen, setWorkspaceOpen] = useState(false);
+  const [wsFiles, setWsFiles] = useState<{ rel: string; text: string }[]>([]);
+  const [wsLoading, setWsLoading] = useState(false);
+  const [ctxOpen, setCtxOpen] = useState(false);
+  const [ctxAnchor, setCtxAnchor] = useState<{ x: number; y: number } | null>(null);
+  const listRef = useRef<HTMLDivElement>(null);
+  const msgRefs = useRef<Map<string, HTMLDivElement>>(new Map());
+  const thinkRefs = useRef<Map<number, HTMLDivElement>>(new Map());
+  const userToggledRef = useRef<Set<number>>(new Set());
+
+  const expandThinkingDefault = settings.expandThinking !== false;
+
+  const undo =
+    feature === "character"
+      ? { depth: characterCtx.undoDepth, fn: characterCtx.undoLastAi }
+      : feature === "worldbook"
+        ? { depth: worldbookCtx.undoDepth, fn: worldbookCtx.undoLastAi }
+        : feature === "preset"
+          ? { depth: presetCtx.undoDepth, fn: presetCtx.undoLastAi }
+          : null;
+
+  let selectedValue = activeProfileId(feature) ?? "";
+  if (selectedValue && !selectedValue.includes("::")) {
+    const p = apiProfiles.find((x) => x.id === selectedValue);
+    selectedValue = p?.models.length ? `${p.id}::${p.models[0]}` : "";
+  }
+  const effort = effortOf(feature);
+
+  const resolveSelection = (): { profile: ApiProfile; model: string } | null => {
+    const [pid, model] = (activeProfileId(feature) ?? "").split("::");
+    const profile = apiProfiles.find((p) => p.id === pid);
+    if (!profile || !model) return null;
+    return { profile, model };
+  };
+
+  // 新回复开始时按设置默认展开/折叠思考（用户手动操作过的除外）
+  useEffect(() => {
+    if (!streaming || messages.length === 0) return;
+    const last = messages.length - 1;
+    if (userToggledRef.current.has(last)) return;
+    setOpenThinking((prev) => {
+      const next = new Set(prev);
+      if (expandThinkingDefault) next.add(last);
+      else next.delete(last);
+      return next;
+    });
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [messages.length, streaming]);
+
+  // 思考流式跟随：思考内容窗口滚到底
+  useEffect(() => {
+    if (!streaming) return;
+    const last = messages.length - 1;
+    if (messages[last]?.reasoning) {
+      thinkRefs.current.get(last)?.scrollTo({ top: 1e9 });
+    }
+  }, [messages, streaming]);
+
+  // 聊天流式跟随：接近底部才自动滚（用户上翻不强拉）
+  useEffect(() => {
+    const el = listRef.current;
+    if (!el || messages.length === 0 || !streaming) return;
+    const nearBottom = el.scrollHeight - el.scrollTop - el.clientHeight < 160;
+    if (nearBottom) el.scrollTo({ top: el.scrollHeight });
+  }, [messages, streaming]);
+
+  const onListScroll = () => {
+    const el = listRef.current;
+    if (!el) return;
+    const elTop = el.getBoundingClientRect().top;
+    let cur = 0;
+    messages.forEach((m, i) => {
+      if (m.role !== "user") return;
+      const r = m.id ? msgRefs.current.get(m.id) : undefined;
+      if (r && r.getBoundingClientRect().top - elTop < 100) cur = i;
+    });
+    setNavIdx(cur);
+  };
+
+  const flashNotice = (text: string) => {
+    setNotice(text);
+    window.setTimeout(() => setNotice(""), 3000);
+  };
+
+  /** rAF ease-out 平滑滚动（约 450ms） */
+  const smoothScrollTo = (target: number) => {
+    const el = listRef.current;
+    if (!el) return;
+    const start = el.scrollTop;
+    const delta = Math.max(0, target) - start;
+    const dur = 450;
+    const t0 = performance.now();
+    const step = (t: number) => {
+      const p = Math.min(1, (t - t0) / dur);
+      const e = 1 - Math.pow(1 - p, 3);
+      el.scrollTop = start + delta * e;
+      if (p < 1) requestAnimationFrame(step);
+    };
+    requestAnimationFrame(step);
+  };
+
+  /** 按 messageId 跳转：平滑滚动 + 轻微高亮淡出 */
+  const jumpTo = (id: string) => {
+    const el = listRef.current;
+    const node = msgRefs.current.get(id);
+    if (!el || !node) return;
+    const target =
+      el.scrollTop +
+      (node.getBoundingClientRect().top - el.getBoundingClientRect().top) -
+      el.clientHeight / 2 +
+      node.clientHeight / 2;
+    smoothScrollTo(target);
+    setHighlightId(id);
+    window.setTimeout(() => setHighlightId(null), 1300);
+  };
+
+  /** 上下文注入分段（工作区 / Skill / 联动），注入与统计共用 */
+  const buildExtraParts = (): { label: string; text: string }[] => {
+    const parts: { label: string; text: string }[] = [];
+    const ws = workspaceOf(feature);
+    if (ws && ws.included.length) {
+      const texts = ws.included
+        .map((rel) => wsFiles.find((x) => x.rel === rel))
+        .filter(Boolean)
+        .map((x) => `文件 ${x!.rel}：\n${x!.text.slice(0, 20000)}`);
+      if (texts.length)
+        parts.push({
+          label: "工作区",
+          text: "\n\n【工作区文件】\n" + texts.join("\n\n").slice(0, 80000),
+        });
+    }
+    const active = skills.filter((s) => activeSkillIds(feature).includes(s.id));
+    if (active.length)
+      parts.push({
+        label: "Skill",
+        text:
+          "\n\n【已启用的 Skill】\n" +
+          active.map((s) => `《${s.name}》\n${s.content}`).join("\n\n"),
+      });
+    const linkPart = buildLinkPart();
+    if (linkPart) parts.push({ label: "联动设定", text: linkPart });
+    return parts;
+  };
+
+  const buildLinkPart = (): string => {
+    let extra = "";
+
+    let self: LinkRef | null = null;
+    if (feature === "character" && characterCtx.activeCard)
+      self = { kind: "character", id: characterCtx.activeCard.id };
+    else if (feature === "worldbook" && worldbookCtx.activeBook)
+      self = { kind: "worldbook", id: worldbookCtx.activeBook.id };
+    else if (feature === "preset" && presetCtx.activePreset)
+      self = { kind: "preset", id: presetCtx.activePreset.id };
+    if (self) {
+      const linked = links
+        .filter(
+          (l) =>
+            (l.a.id === self!.id && l.a.kind === self!.kind) ||
+            (l.b.id === self!.id && l.b.kind === self!.kind),
+        )
+        .map((l) => (l.a.id === self!.id && l.a.kind === self!.kind ? l.b : l.a));
+      const parts: string[] = [];
+      for (const lr of linked) {
+        if (lr.kind === "character") {
+          const c = characterCtx.cards?.find((x) => x.id === lr.id);
+          if (c)
+            parts.push(
+              `【联动角色卡：${c.name || "未命名"}】\n简介：${c.description.slice(0, 300)}\n性格：${c.personality.slice(0, 150)}`,
+            );
+        } else if (lr.kind === "worldbook") {
+          const b = worldbookCtx.books?.find((x) => x.id === lr.id);
+          if (b)
+            parts.push(
+              `【联动世界书：${b.name || "未命名"}】\n` +
+                b.entries
+                  .slice(0, 15)
+                  .map((e) => `- ${e.name || e.keys.join("/")}：${e.content.slice(0, 120)}`)
+                  .join("\n"),
+            );
+        } else if (lr.kind === "preset") {
+          const p = presetCtx.presets?.find((x) => x.id === lr.id);
+          if (p)
+            parts.push(
+              `【联动预设：${p.name || "未命名"}】\n` +
+                p.prompts
+                  .filter((x) => !x.marker)
+                  .slice(0, 10)
+                  .map((x) => `- ${x.name}：${x.content.slice(0, 80)}`)
+                  .join("\n"),
+            );
+        }
+      }
+      if (parts.length)
+        extra +=
+          "\n\n以下是与此内容联动绑定的其他设定，修改时必须保持一致、不得产生冲突：\n" +
+          parts.join("\n\n");
+    }
+    return extra;
+  };
+
+  const buildExtraSystem = (): string =>
+    buildExtraParts().map((p) => p.text).join("");
+
+  const applyStructured = (raw: string, mode: "generate" | "modify"): FinalizeResult => {
+    if (!controller) return { message: raw };
+    const obj = tryParseJsonObject(raw);
+    if (!obj) {
+      return {
+        message: `AI返回的数据格式不正确（原始回复见下）：\n\n${raw.slice(0, 2000)}`,
+        error: true,
+      };
+    }
+    const res = controller.applyAiJson(obj, mode);
+    return {
+      message: res.ok ? res.message : `${res.message}\n\n${raw.slice(0, 2000)}`,
+      error: !res.ok,
+    };
+  };
+
+  /** 组装新消息：文字气泡 + 每个附件独立气泡（均带唯一 id） */
+  const buildItems = (): ChatMessage[] => {
+    const text = input.trim();
+    return [
+      ...(text ? [{ role: "user" as const, content: text, id: genId() }] : []),
+      ...attachments.map(
+        (a): ChatMessage => ({
+          id: genId(),
+          role: "user",
+          content: a.name,
+          type: "file",
+          contentData: a.content.slice(0, 20000),
+        }),
+      ),
+    ];
+  };
+
+  const doSend = () => {
+    if (streaming) return;
+    const items = buildItems();
+    if (items.length === 0) return;
+    const sel = resolveSelection();
+    if (!sel) return flashNotice("请先在顶部选择模型后再发送。");
+    const mode = controller?.phase === "ready" ? "modify" : "chat";
+    const base =
+      controller?.systemFor(mode) ?? getBasePrompt(customPrompts, feature);
+    setInput("");
+    userToggledRef.current.clear();
+    send(items, sel.profile, sel.model, {
+      system: base + buildExtraSystem(),
+      effort,
+      finalize:
+        mode === "modify" && controller
+          ? (raw) => applyStructured(raw, "modify")
+          : undefined,
+    });
+    setAttachments([]);
+  };
+
+  const doGenerate = () => {
+    if (streaming || !controller) return;
+    const sel = resolveSelection();
+    if (!sel) return flashNotice("请先在顶部选择模型。");
+    if (!messages.length)
+      return flashNotice("先和 AI 聊聊你的设计想法，再点击正式生成。");
+    if (
+      controller.phase === "ready" &&
+      !window.confirm("重新生成会替换当前表单内容，是否继续？")
+    )
+      return;
+    userToggledRef.current.clear();
+    runFromHistory(sel.profile, sel.model, {
+      system: controller.systemFor("generate") + buildExtraSystem(),
+      effort,
+      finalize: (raw) => applyStructured(raw, "generate"),
+    });
+  };
+
+  const doRegenerate = () => {
+    const sel = resolveSelection();
+    if (!sel) return;
+    userToggledRef.current.clear();
+    regenerate(sel.profile, sel.model, { effort });
+  };
+
+  const doEditResend = () => {
+    if (editingIndex === null) return;
+    const sel = resolveSelection();
+    if (!sel) return flashNotice("请先在顶部选择模型。");
+    editResend(editingIndex, editingText, sel.profile, sel.model, { effort });
+    setEditingIndex(null);
+    setEditingText("");
+  };
+
+  const addFiles = async () => {
+    try {
+      const files = await importTextSources();
+      if (!files || files.length === 0) return;
+      for (const f of files) {
+        if (f.text.length > 500_000) {
+          flashNotice(`「${f.name}」过大（>500KB 文本），已跳过。`);
+          continue;
+        }
+        const bad = (f.text.match(/\uFFFD/g) ?? []).length;
+        if (bad / Math.max(1, f.text.length) > 0.02) {
+          flashNotice(`「${f.name}」似乎不是文本文件，已跳过。`);
+          continue;
+        }
+        setAttachments((prev) => [...prev, { id: genId(), name: f.name, content: f.text }]);
+      }
+    } catch (e) {
+      flashNotice(`读取文件失败：${e instanceof Error ? e.message : String(e)}`);
+    }
+  };
+
+  const pickWorkspaceDir = async () => {
+    try {
+      const { open } = await import("@tauri-apps/plugin-dialog");
+      const path = await open({ multiple: false, directory: true });
+      if (typeof path !== "string") return;
+      setWorkspace(feature, { path, included: [] });
+      await loadWorkspaceFiles(path);
+    } catch (e) {
+      flashNotice(`选择工作区失败：${e instanceof Error ? e.message : String(e)}`);
+    }
+  };
+
+  const loadWorkspaceFiles = async (dir: string) => {
+    setWsLoading(true);
+    try {
+      const { readDir, readTextFile } = await import("@tauri-apps/plugin-fs");
+      const EXTS = ["txt","md","json","log","csv","yaml","yml","toml","ini","xml","ts","js","py","rs","css","html"];
+      const out: { rel: string; text: string }[] = [];
+      const sep = dir.endsWith("\\") || dir.endsWith("/") ? "" : "\\";
+      const walk = async (dirPath: string, depth: number) => {
+        if (depth > 2 || out.length >= 60) return;
+        const entries = await readDir(dirPath);
+        for (const e of entries) {
+          if (out.length >= 60) return;
+          if (e.isDirectory) {
+            await walk(dirPath + sep + e.name, depth + 1);
+          } else if (EXTS.includes(e.name.split(".").pop()?.toLowerCase() ?? "")) {
+            try {
+              const text = await readTextFile(dirPath + sep + e.name);
+              if (text.length <= 400_000) out.push({ rel: e.name, text });
+            } catch {
+              /* 跳过读不了的文件 */
+            }
+          }
+        }
+      };
+      await walk(dir, 0);
+      out.sort((a, b) => a.rel.localeCompare(b.rel));
+      setWsFiles(out);
+    } catch (e) {
+      flashNotice(`读取工作区失败：${e instanceof Error ? e.message : String(e)}`);
+    } finally {
+      setWsLoading(false);
+    }
+  };
+
+  /** Token 估算：CJK ≈0.75/字，其他 ≈4字符/token（无本地 tokenizer，数值为估算） */
+  const estimateTokens = (t: string): number => {
+    const cjk = (t.match(/[\u4e00-\u9fff\u3040-\u30ff]/g) ?? []).length;
+    return Math.max(1, Math.round(cjk * 0.75 + (t.length - cjk) / 4));
+  };
+
+  /** 下一次请求实际上下文组成 */
+  const contextParts = () => {
+    const mode = controller?.phase === "ready" ? "modify" : "chat";
+    const parts: { label: string; text: string }[] = [
+      {
+        label: "系统提示词",
+        text: controller?.systemFor(mode) ?? getBasePrompt(customPrompts, feature),
+      },
+      ...buildExtraParts(),
+    ];
+    const msgsText = messages
+      .map((m) =>
+        m.type === "file"
+          ? `【附件 ${m.content}】\n${m.contentData ?? ""}`
+          : m.content,
+      )
+      .join("\n");
+    if (msgsText) parts.push({ label: "消息", text: msgsText });
+    return parts.map((p) => ({ label: p.label, tokens: estimateTokens(p.text) }));
+  };
+
+  const ctxStats = contextParts();
+  const ctxTotal = ctxStats.reduce((n, p) => n + p.tokens, 0);
+  const selProfile = resolveSelection();
+  const ctxMax = selProfile?.profile.contextTokens ?? 128000;
+  const ctxPct = Math.min(1, ctxTotal / ctxMax);
+  const lastUsage = [...messages].reverse().find((m) => m.usage)?.usage;
+  const cacheHit =
+    lastUsage?.cached !== undefined && lastUsage?.prompt
+      ? lastUsage.cached / lastUsage.prompt
+      : null;
+
+  const navPreview = (i: number): { title: string; body: string } => {
+    const m = messages[i];
+    if (!m) return { title: "", body: "" };
+    if (m.type === "file")
+      return {
+        title: `📎 ${fileName(m.content)}`,
+        body: `文件附件（${(m.contentData?.length ?? 0).toLocaleString()} 字符）`,
+      };
+    return {
+      title: m.role === "user" ? "你" : "AI",
+      body: m.content.replace(/\s+/g, " ").slice(0, 300),
+    };
+  };
+
+  // 导航：只保留用户消息（含附件气泡）
+  const userNav = messages
+    .map((m, idx) => ({ m, idx }))
+    .filter((x) => x.m.role === "user");
+  const lastIdx = messages.length - 1;
+
+  return (
+    <div className="chat-font-zone flex h-full min-h-0">
+      {/* 会话侧栏（唯一窄栏）：顶按钮 + 会话列表（展开时）+ 消息导航横杠 */}
+      <div
+        className={
+          "flex shrink-0 flex-col border-r border-border bg-panel transition-all duration-200 " +
+          (sidebarOpen ? "w-52" : "w-10")
+        }
+      >
+        <div className="flex h-10 shrink-0 items-center gap-1 border-b border-border px-1.5">
+          <button
+            className="rounded-md px-1.5 py-1 text-sm text-muted hover:bg-panel-2 hover:text-text"
+            onClick={() => setSidebarOpen((v) => !v)}
+            title={sidebarOpen ? "收起会话列表" : "展开会话列表"}
+          >
+            {sidebarOpen ? "«" : "☰"}
+          </button>
+          <button
+            className="ml-auto rounded-md px-1.5 py-1 text-sm text-muted hover:bg-panel-2 hover:text-text"
+            onClick={newSession}
+            title="新对话"
+          >
+            ＋
+          </button>
+        </div>
+        {sidebarOpen && (
+          <div className="max-h-[50%] min-h-0 shrink-0 overflow-y-auto border-b border-border py-1">
+            {(sessions ?? []).map((s) => (
+              <div
+                key={s.id}
+                className={
+                  "group flex cursor-pointer items-center gap-1 px-2 py-1.5 text-xs transition-colors " +
+                  (s.id === activeSessionId
+                    ? "bg-panel-2 font-medium text-text"
+                    : "text-muted hover:bg-panel-2/60 hover:text-text")
+                }
+                onClick={() => selectSession(s.id)}
+                title={s.title}
+              >
+                <span className="min-w-0 flex-1 truncate">{s.title || "新对话"}</span>
+                <span className="shrink-0 text-[10px] opacity-60">
+                  {timeAgo(s.updatedAt)}
+                </span>
+                <button
+                  className="shrink-0 px-0.5 text-danger opacity-0 transition-opacity hover:underline group-hover:opacity-100"
+                  onClick={(e) => {
+                    e.stopPropagation();
+                    deleteSession(s.id);
+                  }}
+                  title="删除对话"
+                >
+                  ✕
+                </button>
+              </div>
+            ))}
+            {(sessions?.length ?? 0) === 0 && (
+              <p className="px-2 py-2 text-center text-xs text-muted">暂无历史对话</p>
+            )}
+          </div>
+        )}
+
+        {/* 消息导航横杠区（仅用户消息，在此栏内部） */}
+        <div className="relative min-h-0 flex-1">
+          {userNav.length > 0 &&
+            userNav.map((entry, k) => (
+              <div
+                key={entry.m.id ?? entry.idx}
+                className="absolute left-1/2 flex -translate-x-1/2 -translate-y-1/2 items-center"
+                style={{ top: `${((k + 0.5) / userNav.length) * 100}%` }}
+              >
+                <button
+                  className={
+                    "flex h-6 items-center rounded px-1.5 " +
+                    (entry.idx === navIdx ? "" : "opacity-80 hover:opacity-100")
+                  }
+                  onClick={() => entry.m.id && jumpTo(entry.m.id)}
+                  onMouseEnter={(e) => {
+                    const r = e.currentTarget.getBoundingClientRect();
+                    const p = navPreview(entry.idx);
+                    setPreview({ x: r.right + 8, y: r.top, ...p });
+                  }}
+                  onMouseLeave={() => setPreview(null)}
+                  title="跳转到此消息"
+                >
+                  <span
+                    className={
+                      "block rounded transition-all " +
+                      (entry.idx === navIdx
+                        ? "h-[3px] w-6 bg-accent"
+                        : "h-[3px] w-5 bg-muted/70 group-hover:bg-muted")
+                    }
+                  />
+                </button>
+              </div>
+            ))}
+        </div>
+      </div>
+
+      {/* 预览浮窗：Portal 到 body，最高层级，不被消息遮挡/裁剪 */}
+      {preview &&
+        createPortal(
+          <div
+            className="fixed z-[9999] w-56 rounded-md border border-border bg-panel p-2 text-left shadow-xl"
+            style={{
+              left: Math.min(preview.x, window.innerWidth - 240),
+              top: Math.max(8, Math.min(preview.y - 8, window.innerHeight - 170)),
+            }}
+          >
+            <div className="mb-1 truncate text-xs font-medium">{preview.title}</div>
+            <div className="line-clamp-6 break-words text-[11px] leading-4 text-muted">
+              {preview.body}
+            </div>
+          </div>,
+          document.body,
+        )}
+
+      {/* 主区 */}
+      <div className="flex min-w-0 flex-1 flex-col">
+        {/* 顶部：状态 + 撤销（左）… 提示词 + 模型（右） */}
+        <div className="flex h-10 shrink-0 flex-nowrap items-center gap-2 overflow-hidden border-b border-border px-3">
+          <span className="shrink-0 rounded bg-panel-2 px-2 py-0.5 text-xs text-muted">
+            {streaming ? (
+              <span className="text-accent">生成中…</span>
+            ) : (
+              <>状态：{controller?.phase === "ready" ? "已生成 · 聊天即修改" : "设计中"}</>
+            )}
+          </span>
+          {undo && (
+            <button
+              className="btn btn-ghost shrink-0 px-2 py-0.5 text-xs"
+              disabled={undo.depth === 0}
+              onClick={undo.fn}
+              title="撤销最近一次 AI 修改（最多 20 步）"
+            >
+              撤销AI修改{undo.depth > 0 ? `(${undo.depth})` : ""}
+            </button>
+          )}
+          <div className="flex-1" />
+          <button
+            className={"btn shrink-0 gap-1.5 px-2 py-1 text-xs " + (promptOpen ? "text-accent" : "")}
+            onClick={() => setPromptOpen((v) => !v)}
+            title="编辑本功能的内置提示词（Persona）"
+          >
+            <PersonaIcon className="h-4 w-4 text-accent" />
+            提示词
+          </button>
+          {apiProfiles.length === 0 ? (
+            <button
+              className="shrink-0 rounded-md border border-accent/50 bg-accent/10 px-2 py-1 text-xs text-accent hover:bg-accent/20"
+              onClick={onOpenSettings}
+            >
+              未配置 API →
+            </button>
+          ) : (
+            <select
+              className="max-w-[40%] shrink-0 truncate rounded-md border border-border bg-panel-2 px-2 py-1 text-xs text-muted"
+              value={selectedValue}
+              onChange={(e) => setActiveProfile(feature, e.target.value || undefined)}
+              title="当前模型（API 配置 · 模型）"
+            >
+              <option value="">选择模型</option>
+              {apiProfiles.map((p) => (
+                <optgroup key={p.id} label={p.name.trim() || PROVIDER_LABELS[p.type]}>
+                  {p.models.length > 0 ? (
+                    p.models.map((m) => (
+                      <option key={m} value={`${p.id}::${m}`}>
+                        {m}
+                      </option>
+                    ))
+                  ) : (
+                    <option value={p.id} disabled>
+                      （未配置模型）
+                    </option>
+                  )}
+                </optgroup>
+              ))}
+            </select>
+          )}
+        </div>
+
+        {promptOpen && (
+          <div className="shrink-0 space-y-2 border-b border-border bg-panel-2/50 p-3">
+            <div className="flex items-center justify-between">
+              <span className="text-xs font-semibold text-muted">
+                「{page.title}」内置提示词（留空使用默认）
+              </span>
+              <button
+                className="btn btn-ghost"
+                onClick={() => setCustomPrompt(feature, "")}
+                title="清空自定义，恢复程序默认提示词"
+              >
+                恢复默认
+              </button>
+            </div>
+            <textarea
+              className="textarea resize-none font-mono text-xs"
+              rows={8}
+              value={customPrompts[feature] ?? ""}
+              onChange={(e) => setCustomPrompt(feature, e.target.value)}
+              placeholder={'在此输入自定义提示词，例如：\n人物描写要详细，对话自然，禁止脸谱化。'}
+            />
+            <p className="text-xs leading-4 text-muted">
+              实际发送 = 此提示词 + 程序按阶段附加的规则。修改自动保存。
+            </p>
+          </div>
+        )}
+
+        {/* 消息区 */}
+        <div
+          ref={listRef}
+          onScroll={onListScroll}
+          className="relative min-h-0 flex-1 overflow-y-auto p-3"
+        >
+          {messages.length === 0 ? (
+            <div className="mt-8 text-center text-xs leading-6 text-muted">
+              和 AI 聊聊你想做点什么吧。
+              <br />
+              先讨论设计，确认后点击「正式生成」。
+            </div>
+          ) : (
+            <div className="space-y-3">
+              {messages.map((m, i) => (
+                <div
+                  key={m.id ?? i}
+                  ref={(el) => {
+                    if (m.id && el) msgRefs.current.set(m.id, el);
+                    else if (m.id) msgRefs.current.delete(m.id);
+                  }}
+                  className={highlightId && m.id === highlightId ? "stcm-msg-flash" : undefined}
+                >
+                  {/* 极简思考行 */}
+                  {m.role === "assistant" && m.reasoning ? (
+                    <div className="mr-8 mb-1">
+                      <button
+                        className="flex items-center gap-1 text-[11px] text-muted/80 hover:text-muted"
+                        onClick={() => {
+                          userToggledRef.current.add(i);
+                          setOpenThinking((prev) => {
+                            const next = new Set(prev);
+                            if (next.has(i)) next.delete(i);
+                            else next.add(i);
+                            return next;
+                          });
+                        }}
+                      >
+                        <BulbIcon className="h-3.5 w-3.5" />
+                        {i === lastIdx && streaming && !m.content
+                          ? "思考中…"
+                          : `思考了 ${m.thinkingMs ? fmtMs(m.thinkingMs) : "…"} ${openThinking.has(i) ? "⌃" : "⌄"}`}
+                      </button>
+                      {openThinking.has(i) && (
+                        <div
+                          ref={(el) => {
+                            if (el) thinkRefs.current.set(i, el);
+                            else thinkRefs.current.delete(i);
+                          }}
+                          className="mt-1 max-h-44 overflow-y-auto whitespace-pre-wrap break-words border-l-2 border-border pl-3 text-[11px] leading-relaxed text-muted/90"
+                        >
+                          {m.reasoning}
+                        </div>
+                      )}
+                    </div>
+                  ) : null}
+
+                  {m.type === "file" ? (
+                    <div className="ml-8 flex max-w-[75%] items-center gap-2 rounded-lg border border-border bg-panel-2 px-3 py-2">
+                      <span className="text-base">📄</span>
+                      <span className="truncate text-sm text-text/90" title={m.content}>
+                        {fileName(m.content)}
+                      </span>
+                      <span className="shrink-0 text-[10px] text-muted">
+                        {(m.contentData?.length ?? 0).toLocaleString()} 字符
+                      </span>
+                    </div>
+                  ) : (
+                    <div
+                      className={
+                        "whitespace-pre-wrap break-words rounded-lg px-3 py-2 leading-relaxed " +
+                        (m.role === "user"
+                          ? "ml-8 bg-accent/15"
+                          : m.error
+                            ? "mr-8 border border-danger/40 bg-danger/10 text-danger"
+                            : "mr-8 border border-border bg-panel-2 text-text/90")
+                      }
+                    >
+                      {m.content ||
+                        (i === lastIdx && streaming ? (
+                          <LoadingIndicator
+                            effect={settings.loadingEffect ?? "auto"}
+                            theme={theme}
+                          />
+                        ) : (
+                          ""
+                        ))}
+                      {m.content && i === lastIdx && streaming && (
+                        <span className="ml-0.5 inline-block h-3 w-2 animate-pulse bg-accent align-middle" />
+                      )}
+                    </div>
+                  )}
+
+                  {/* 信息栏：编辑 + token/性能（RikkaHub 风格） */}
+                  <div className="mt-0.5 flex flex-wrap items-center gap-x-3 gap-y-0.5 text-[10px] text-muted/80">
+                    {m.type !== "file" && m.role === "user" && !streaming && editingIndex !== i ? (
+                      <button
+                        className="opacity-60 hover:text-accent"
+                        onClick={() => {
+                          setEditingIndex(i);
+                          setEditingText(m.content);
+                        }}
+                        title="编辑并重发"
+                      >
+                        ✏️ 编辑
+                      </button>
+                    ) : null}
+                    {m.role === "user" && m.usage?.prompt !== undefined && (
+                      <span title="本条消息触发的输入 Token">↑ {fmtK(m.usage.prompt)} 输入</span>
+                    )}
+                    {m.role === "assistant" && m.usage ? (
+                      <>
+                        {m.usage.prompt !== undefined && (
+                          <span title="输入 Token（缓存命中）">
+                            ↑ {fmtK(m.usage.prompt)} 输入
+                            {m.usage.cached !== undefined ? `（${fmtK(m.usage.cached)} 缓存）` : ""}
+                          </span>
+                        )}
+                        {m.usage.completion !== undefined && (
+                          <span title="输出 Token">↓ {fmtK(m.usage.completion)} 输出</span>
+                        )}
+                        {m.usage.firstMs !== undefined && (
+                          <span title="首字延迟">◷ {fmtMs(m.usage.firstMs)} 首字</span>
+                        )}
+                        {m.usage.totalMs !== undefined && (
+                          <span title="总响应耗时">◷ {fmtMs(m.usage.totalMs)} 响应</span>
+                        )}
+                        {m.usage.tps !== undefined && (
+                          <span title="输出速度">⚡ {m.usage.tps.toFixed(1)} tok/s</span>
+                        )}
+                      </>
+                    ) : m.role === "assistant" && m.elapsedMs && !streaming ? (
+                      <span title="总响应耗时">◷ {fmtMs(m.elapsedMs)} 响应</span>
+                    ) : null}
+                  </div>
+
+                  {/* 编辑态 */}
+                  {editingIndex === i && (
+                    <div className="mt-1 space-y-2 rounded-lg border border-accent/40 bg-accent/5 p-2">
+                      <textarea
+                        className="textarea resize-none text-sm"
+                        rows={3}
+                        value={editingText}
+                        onChange={(e) => setEditingText(e.target.value)}
+                        autoFocus
+                      />
+                      <div className="flex justify-end gap-2">
+                        <button
+                          className="btn btn-ghost"
+                          onClick={() => {
+                            setEditingIndex(null);
+                            setEditingText("");
+                          }}
+                        >
+                          取消
+                        </button>
+                        <button className="btn btn-primary" onClick={doEditResend}>
+                          重发（此消息之后的内容将被替换）
+                        </button>
+                      </div>
+                    </div>
+                  )}
+                </div>
+              ))}
+            </div>
+          )}
+
+          {/* Skill 面板 */}
+          {skillOpen && (
+            <div className="absolute inset-0 z-10 bg-bg/95 p-3">
+              <div className="mb-2 flex items-center justify-between">
+                <span className="text-sm font-semibold">Skill 库</span>
+                <div className="flex gap-2">
+                  <button
+                    className="btn btn-ghost"
+                    onClick={() =>
+                      setSkills([...skills, { id: genId(), name: "新 Skill", content: "" }])
+                    }
+                  >
+                    + 新建
+                  </button>
+                  <button className="btn" onClick={() => setSkillOpen(false)}>
+                    关闭
+                  </button>
+                </div>
+              </div>
+              <p className="mb-2 text-xs leading-4 text-muted">
+                Skill 是可复用的提示词片段，勾选后会在当前聊天的每次请求中注入。
+              </p>
+              <div className="space-y-2 overflow-y-auto pb-4">
+                {skills.length === 0 && (
+                  <p className="py-6 text-center text-xs text-muted">
+                    还没有 Skill，点「+ 新建」创建一个。
+                  </p>
+                )}
+                {skills.map((s) => (
+                  <div key={s.id} className="card space-y-2 p-3">
+                    <div className="flex items-center gap-2">
+                      <input
+                        type="checkbox"
+                        checked={activeSkillIds(feature).includes(s.id)}
+                        onChange={() => toggleSkill(feature, s.id)}
+                        title="在此聊天启用"
+                      />
+                      <input
+                        className="input flex-1"
+                        value={s.name}
+                        onChange={(e) =>
+                          setSkills(
+                            skills.map((x) =>
+                              x.id === s.id ? { ...x, name: e.target.value } : x,
+                            ),
+                          )
+                        }
+                        placeholder="Skill 名称"
+                      />
+                      <button
+                        className="btn text-danger"
+                        onClick={() => {
+                          if (window.confirm(`确定删除 Skill「${s.name || "未命名"}」吗？`))
+                            setSkills(skills.filter((x) => x.id !== s.id));
+                        }}
+                      >
+                        删除
+                      </button>
+                    </div>
+                    <textarea
+                      className="textarea resize-none text-xs"
+                      rows={4}
+                      value={s.content}
+                      onChange={(e) =>
+                        setSkills(
+                          skills.map((x) =>
+                            x.id === s.id ? { ...x, content: e.target.value } : x,
+                          ),
+                        )
+                      }
+                      placeholder="Skill 内容（提示词片段），例如：人物描写多用感官细节，避免抽象形容。"
+                    />
+                  </div>
+                ))}
+              </div>
+            </div>
+          )}
+          {/* 工作区面板 */}
+          {workspaceOpen && (
+            <div className="absolute inset-0 z-10 bg-bg/95 p-3">
+              <div className="mb-2 flex items-center justify-between gap-2">
+                <span className="text-sm font-semibold">📂 工作区</span>
+                <div className="flex gap-2">
+                  <button
+                    className="btn btn-ghost"
+                    onClick={() => void pickWorkspaceDir()}
+                  >
+                    选择文件夹
+                  </button>
+                  {workspaceOf(feature) && (
+                    <button
+                      className="btn btn-ghost"
+                      disabled={wsLoading}
+                      onClick={() => void loadWorkspaceFiles(workspaceOf(feature)!.path)}
+                    >
+                      {wsLoading ? "读取中…" : "⟳ 刷新"}
+                    </button>
+                  )}
+                  <button className="btn" onClick={() => setWorkspaceOpen(false)}>
+                    关闭
+                  </button>
+                </div>
+              </div>
+              {workspaceOf(feature) ? (
+                <>
+                  <p className="mb-1 truncate text-xs text-muted" title={workspaceOf(feature)!.path}>
+                    {workspaceOf(feature)!.path} · 勾选的文件会注入本聊天的每次请求
+                  </p>
+                  <div className="space-y-1 overflow-y-auto pb-4">
+                    {wsFiles.length === 0 && (
+                      <p className="py-6 text-center text-xs text-muted">
+                        {wsLoading ? "正在读取文件…" : "此目录下没有可读取的文本文件"}
+                      </p>
+                    )}
+                    {wsFiles.map((wf) => {
+                      const ws = workspaceOf(feature)!;
+                      const checked = ws.included.includes(wf.rel);
+                      return (
+                        <label
+                          key={wf.rel}
+                          className={
+                            "flex cursor-pointer items-center gap-2 rounded-md border px-3 py-1.5 text-xs transition-colors " +
+                            (checked
+                              ? "border-accent/60 bg-accent/10"
+                              : "border-border hover:bg-panel-2/60")
+                          }
+                        >
+                          <input
+                            type="checkbox"
+                            checked={checked}
+                            onChange={() =>
+                              setWorkspace(feature, {
+                                path: ws.path,
+                                included: checked
+                                  ? ws.included.filter((r) => r !== wf.rel)
+                                  : [...ws.included, wf.rel],
+                              })
+                            }
+                          />
+                          <span className="min-w-0 flex-1 truncate">{wf.rel}</span>
+                          <span className="shrink-0 text-muted/70">
+                            {fmtK(wf.text.length)} 字符
+                          </span>
+                        </label>
+                      );
+                    })}
+                  </div>
+                </>
+              ) : (
+                <p className="py-8 text-center text-xs leading-6 text-muted">
+                  还没有设置工作区。点击「选择文件夹」，
+                  <br />
+                  指定一个项目目录后可勾选其中的文本文件注入 AI 上下文。
+                </p>
+              )}
+            </div>
+          )}
+        </div>
+
+        {notice && (
+          <div className="border-t border-border bg-danger/10 px-3 py-1.5 text-xs text-danger">
+            {notice}
+          </div>
+        )}
+
+        {/* 上下文容量浮窗（Portal 最高层级） */}
+        {ctxOpen && ctxAnchor &&
+          createPortal(
+            <>
+              <div className="fixed inset-0 z-[9998]" onClick={() => setCtxOpen(false)} />
+              <div
+                className="fixed z-[9999] w-64 rounded-lg border border-border bg-panel p-3 shadow-xl [backdrop-filter:blur(24px)]"
+                style={{
+                  left: Math.min(ctxAnchor.x, window.innerWidth - 270),
+                  top: Math.max(8, ctxAnchor.y - 232),
+                }}
+              >
+                <div className="flex items-center justify-between">
+                  <span className="text-xs font-semibold">上下文容量</span>
+                  <span className="text-[10px] text-muted">
+                    {fmtK(ctxTotal)} / {fmtK(ctxMax)}（{(ctxPct * 100).toFixed(1)}%）
+                  </span>
+                </div>
+                <div className="mt-1.5 h-1.5 overflow-hidden rounded-full bg-border">
+                  <div
+                    className="h-full rounded-full bg-accent transition-all"
+                    style={{ width: `${Math.min(100, ctxPct * 100)}%` }}
+                  />
+                </div>
+                <div className="mt-2 space-y-1">
+                  {ctxStats
+                    .slice()
+                    .sort((a, b) => b.tokens - a.tokens)
+                    .map((p) => (
+                      <div key={p.label} className="flex items-center gap-2 text-[11px]">
+                        <span className="h-1.5 w-1.5 rounded-full bg-accent/70" />
+                        <span className="flex-1 text-muted">{p.label}</span>
+                        <span className="text-muted/80">
+                          {((p.tokens / Math.max(1, ctxTotal)) * 100).toFixed(1)}%
+                        </span>
+                      </div>
+                    ))}
+                </div>
+                {cacheHit !== null && (
+                  <>
+                    <div className="mt-2 border-t border-border pt-1.5" />
+                    <div className="flex items-center justify-between text-[11px]">
+                      <span className="text-muted">平均缓存命中率</span>
+                      <span className="text-muted/80">
+                        {(cacheHit * 100).toFixed(1)}%
+                      </span>
+                    </div>
+                  </>
+                )}
+                <p className="mt-1.5 text-[10px] leading-3 text-muted/60">
+                  Token 为估算值（无本地分词器）；可在 API 配置里填写模型上下文长度。
+                </p>
+              </div>
+            </>,
+            document.body,
+          )}
+
+        {/* 输入区 */}
+        <div className="shrink-0 space-y-2 border-t border-border p-3">
+          <div className="relative flex items-center gap-1.5">
+            <div className="relative">
+              <button
+                className="btn shrink-0 px-2.5 py-1 text-sm"
+                onClick={() => setPlusOpen((v) => !v)}
+                title="添加文件 / Skill"
+              >
+                ＋
+              </button>
+              {plusOpen && (
+                <>
+                  <div className="fixed inset-0 z-20" onClick={() => setPlusOpen(false)} />
+                  <div className="absolute bottom-full left-0 z-30 mb-1 w-40 rounded-md border border-border bg-panel p-1 shadow-lg">
+                    <button
+                      className="flex w-full items-center gap-2 rounded px-2.5 py-1.5 text-left text-xs text-muted transition-colors hover:bg-panel-2 hover:text-text"
+                      onClick={() => {
+                        setPlusOpen(false);
+                        void addFiles();
+                      }}
+                    >
+                      📎 文件和文件夹
+                    </button>
+                    <button
+                      className="flex w-full items-center gap-2 rounded px-2.5 py-1.5 text-left text-xs text-muted transition-colors hover:bg-panel-2 hover:text-text"
+                      onClick={() => {
+                        setPlusOpen(false);
+                        setSkillOpen(true);
+                      }}
+                    >
+                      ✦ Skill
+                      {activeSkillIds(feature).length > 0
+                        ? `（已启用 ${activeSkillIds(feature).length}）`
+                        : ""}
+                    </button>
+                    <button
+                      className="flex w-full items-center gap-2 rounded px-2.5 py-1.5 text-left text-xs text-muted transition-colors hover:bg-panel-2 hover:text-text"
+                      onClick={() => {
+                        setPlusOpen(false);
+                        setWorkspaceOpen(true);
+                        const ws = workspaceOf(feature);
+                        if (ws) void loadWorkspaceFiles(ws.path);
+                      }}
+                    >
+                      📂 工作区
+                      {workspaceOf(feature)
+                        ? `（已注入 ${workspaceOf(feature)!.included.length} 文件）`
+                        : ""}
+                    </button>
+                  </div>
+                </>
+              )}
+            </div>
+
+            {attachments.map((a) => (
+              <span
+                key={a.id}
+                className="inline-flex max-w-[110px] shrink-0 items-center gap-1 rounded-md border border-border bg-panel-2 px-1.5 py-0.5 text-xs text-muted"
+                title={`${a.name}（${a.content.length} 字符），将作为独立气泡随下条消息发送`}
+              >
+                <span className="truncate">{fileName(a.name)}</span>
+                <button
+                  className="text-danger hover:underline"
+                  onClick={() => setAttachments((prev) => prev.filter((x) => x.id !== a.id))}
+                  title="移除附件"
+                >
+                  ×
+                </button>
+              </span>
+            ))}
+
+            <div className="flex-1" />
+
+            <div className="relative">
+              <button
+                className={
+                  "btn shrink-0 px-3 py-1.5 " + (effort !== "off" ? "text-accent" : "")
+                }
+                onClick={() => setEffortOpen((v) => !v)}
+                title="思考强度（模型支持时生效）"
+              >
+                思考：{EFFORT_LABELS[effort]}
+              </button>
+              {effortOpen && (
+                <>
+                  <div className="fixed inset-0 z-20" onClick={() => setEffortOpen(false)} />
+                  <div className="absolute bottom-full right-0 z-30 mb-1 w-24 rounded-md border border-border bg-panel p-1 shadow-lg">
+                    {(Object.keys(EFFORT_LABELS) as ReasoningEffort[]).map((lv) => (
+                      <button
+                        key={lv}
+                        className={
+                          "flex w-full items-center justify-between rounded px-2.5 py-1.5 text-left text-xs transition-colors " +
+                          (lv === effort
+                            ? "bg-accent/15 font-medium text-accent"
+                            : "text-muted hover:bg-panel-2 hover:text-text")
+                        }
+                        onClick={() => {
+                          setEffort(feature, lv);
+                          setEffortOpen(false);
+                        }}
+                      >
+                        <span>{EFFORT_LABELS[lv]}</span>
+                        {lv === effort && <span>✓</span>}
+                      </button>
+                    ))}
+                  </div>
+                </>
+              )}
+            </div>
+          </div>
+
+          <textarea
+            value={input}
+            onChange={(e) => setInput(e.target.value)}
+            placeholder={page.chatPlaceholder}
+            rows={3}
+            className="textarea resize-none"
+            onKeyDown={(e) => {
+              if (e.key === "Enter" && !e.shiftKey && !e.nativeEvent.isComposing) {
+                e.preventDefault();
+                doSend();
+              }
+            }}
+          />
+
+          <div className="flex flex-nowrap items-center gap-2">
+            <button
+              className="btn btn-ghost"
+              disabled={streaming || !messages.length}
+              onClick={clear}
+              title="清空当前对话"
+            >
+              清空对话
+            </button>
+            {controller && (
+              <button className="btn" onClick={doGenerate} disabled={streaming}>
+                {controller.phase === "ready" ? "重新生成全部" : "正式生成"}
+              </button>
+            )}
+            <button
+              className="btn"
+              disabled={streaming || !messages.some((m) => m.role === "assistant")}
+              onClick={doRegenerate}
+              title="重新生成最后一次回复"
+            >
+              ↻ 重新生成
+            </button>
+            <div className="flex-1" />
+            <button
+              className="relative shrink-0 rounded-full p-0.5 hover:bg-panel-2"
+              onClick={(e) => {
+                const r = e.currentTarget.getBoundingClientRect();
+                setCtxAnchor({ x: r.right, y: r.top });
+                setCtxOpen((v) => !v);
+              }}
+              title="上下文容量"
+            >
+              <svg viewBox="0 0 24 24" className="h-5 w-5 -rotate-90">
+                <circle cx="12" cy="12" r="9" className="stroke-border" strokeWidth="2.5" fill="none" />
+                <circle
+                  cx="12"
+                  cy="12"
+                  r="9"
+                  className="stroke-accent"
+                  strokeWidth="2.5"
+                  fill="none"
+                  strokeLinecap="round"
+                  strokeDasharray={`${Math.min(1, ctxPct) * 56.5} 56.5`}
+                />
+              </svg>
+            </button>
+            {streaming ? (
+              <button className="btn" onClick={stop}>
+                ⏹ 停止生成
+              </button>
+            ) : (
+              <button className="btn btn-primary" onClick={doSend}>
+                发送
+              </button>
+            )}
+          </div>
+        </div>
+      </div>
+    </div>
+  );
+}
