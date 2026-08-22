@@ -1,27 +1,85 @@
 # SillyTavern Card Maker
 
-通过 AI 聊天辅助制作 SillyTavern 角色卡、世界书、预设与 JSON 的 Windows 本地桌面工具。
+**本地运行的 SillyTavern 内容制作工具** —— 和 AI 聊着天，把角色卡、世界书、预设做出来。
 
-技术栈：Tauri 2 + React 19 + TypeScript + Vite + Tailwind CSS v4
+ ![Version](https://img.shields.io/badge/version-0.12.0-blue) ![Platform](https://img.shields.io/badge/platform-Windows%2010%2F11-0078D4) ![License](https://img.shields.io/badge/用途-个人学习交流-green)
 
-## 开发
+不需要服务器、不需要注册账号、不需要云同步。你的所有数据只保存在自己电脑上。
+
+---
+
+## 它能做什么
+
+和 AI 聊聊你的想法 → 点击「正式生成」→ AI 返回结构化内容自动填入表单 → 继续聊天就能局部修改 → 导出 SillyTavern 可直接导入的 JSON。
+
+### 三大编辑器
+
+| 模块 | 能力 |
+|---|---|
+| **角色卡** | AI 设计对话 / 一键生成全字段 / 只改指定字段 / 单字段 AI 修改 / 导入导出 JSON 与 PNG 卡 |
+| **世界书** | 多本管理 / 条目增删复制 / 批量多选操作 / AI 批量生成 / 按条目精准修改 / 导入导出 |
+| **预设** | Chat Completion Preset / Prompt 列表排序 / 参数编辑 / AI 生成与局部修改 / 导入导出 |
+
+### 聊天即工作台
+
+- **多会话管理**：每个功能独立保存多段对话（ChatGPT 式侧栏 + 标题列表）
+- **深度思考**：支持展示模型的思考过程与耗时（DeepSeek R1 / Claude / Gemini thinking）
+- **Token 统计**：每条回复显示输入/输出 Token、缓存命中、首字延迟、输出速度（仅显示 API 真实返回的数据）
+- **上下文容量**：圆环按钮实时显示下一次请求的上下文占用与组成
+- **附件**：文本文件作为独立气泡发送，AI 可直接读取内容（支持整文件夹）
+- **工作区**：指定项目文件夹，勾选文件即可持续注入上下文（Agent 式）
+- **Skill**：可复用的提示词片段库，按聊天勾选启用
+- **联动绑定**：角色卡 ↔ 世界书 ↔ 预设互相绑定，修改时 AI 自动参考关联设定，避免冲突
+- **消息导航**：侧栏横杠快速跳转历史消息（悬停预览 / 平滑滚动）
+
+### AI 接入
+
+- **OpenAI Compatible**（官方 / 中转 / OpenRouter / DeepSeek 等）、**Google Gemini**、**Anthropic Claude**
+- 多 API Profile，每个配置可挂多个模型，一键拉取模型列表，单模型连接测试（显示延迟）
+- 思考强度分级（对应各家的 reasoning effort / thinking budget）
+- 流式输出，可随时停止
+
+### 界面
+
+- **10 套主题**：夜间 / 日间 / Claude / Gemini / OpenAI / Steam / 战网 / Telegram / 微信 / Win11 透明（Mica）
+- **字体系统**：界面 / 聊天 / 正文三区独立设置（内置 Anthropic Sans / Serif 官方字体，支持字号、加粗、斜体、阴影）
+- 9 种等待特效、固定分辨率窗口（1080P / 2K / 4K）
+
+---
+
+## 快速上手
+
+1. 下载 [Releases](https://github.com/1972770047/SillyTavern-Card-Maker/releases) 中的安装包（`*-setup.exe`），双击安装
+2. 打开「设置 → API 配置」，添加你的 API（Base URL / Key / 模型），点「测试连接」
+3. 回到「角色卡」页，告诉 AI 你想做什么样的角色，聊得差不多点「正式生成」
+4. 满意后点「导出JSON」，把文件拖进 SillyTavern 即可使用
+
+## 从源码构建
 
 ```bash
+git clone https://github.com/1972770047/SillyTavern-Card-Maker.git
+cd SillyTavern-Card-Maker
 pnpm install
-pnpm tauri dev    # 桌面应用开发模式
-pnpm dev          # 仅浏览器端（无 Tauri 外壳）
-pnpm build        # TypeScript 检查 + 前端构建
-pnpm tauri build  # 打包 Windows EXE
+pnpm tauri dev      # 开发模式
+pnpm tauri build    # 打包 Windows 安装程序
+pnpm test:converter # 跑格式转换回归测试
 ```
 
-## 目录
+需要 Rust（MSVC 工具链）与 Node.js 20+ / pnpm。
 
-```
-src/
-├── components/   # 通用组件（聊天面板等）
-├── pages/        # 五个主页面：角色卡 / 世界书 / 预设 / JSON / API设置
-├── styles/       # 全局样式与主题
-└── types/        # 共享类型
-```
+## 数据与隐私
 
-需求文档见《SillyTavern AI 制卡工具——程序开发总提示词.md》。
+- 所有内容（角色卡、世界书、预设、聊天记录、API 配置）保存在本地：
+  `%APPDATA%\com.cardmaker.dev\workspace.json`
+- API Key 仅保存在本机，不会出现在日志、错误信息或发给 AI 的内容中
+- 没有任何遥测、上传或联网行为（除你配置的 AI API 请求）
+
+## 技术栈
+
+Tauri 2 · React 19 · TypeScript · Vite · Tailwind CSS v4
+
+完整的架构说明、数据结构、维护守则见 **[tavern.md](./tavern.md)**。
+
+---
+
+> 本项目为个人学习交流用途，与 SillyTavern 官方无关。SillyTavern 是开源的 LLM 前端，详见 [SillyTavern](https://github.com/SillyTavern/SillyTavern)。
