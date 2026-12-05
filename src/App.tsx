@@ -12,10 +12,10 @@ import { usePresetCtx } from "./features/preset/presetContext";
 import { useWorkspace } from "./storage/workspaceContext";
 import { THEME_LABELS, type ThemeId } from "./storage/workspace";
 
-function renderPage(page: PageId) {
+function renderPage(page: PageId, openWorldBook: (id: string) => void) {
   switch (page) {
     case "character":
-      return <CharacterPage />;
+      return <CharacterPage onEditWorldBook={openWorldBook} />;
     case "worldbook":
       return <WorldBookPage />;
     case "preset":
@@ -140,7 +140,10 @@ export default function App() {
               "body-font-zone min-w-0 flex-1 " + (p.id === page ? "block" : "hidden")
             }
           >
-            {renderPage(p.id)}
+            {renderPage(p.id, (id) => {
+              worldbook.selectBook(id);
+              setPage("worldbook");
+            })}
           </main>
         ))}
       </div>

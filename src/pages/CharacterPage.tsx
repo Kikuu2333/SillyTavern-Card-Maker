@@ -1,10 +1,26 @@
 import { useState, type ReactNode } from "react";
 import { useCharacterCtx } from "../features/character/characterContext";
 import { useWorkspace } from "../storage/workspaceContext";
-import { characterCardToJsonText } from "../sillytavern/character";
-import { importTextFile, exportTextFile, exportBinaryFile } from "../utils/fileio";
-import { buildPngCard } from "../utils/pngcard";
+import { characterEmbeddedAssetPaths, parseCharacterCard } from "../sillytavern/character";
+import { prepareCharacterExport } from "../sillytavern/characterExport";
+import { pickLocalFile } from "../utils/fileio";
+import { readPngCard, writePngCard } from "../utils/pngcard";
+import { saveImportedCover } from "../features/character/coverStorage";
+import { CharacterExportDialog } from "../features/character/CharacterExportDialog";
+import { useWorldBookCtx } from "../features/worldbook/worldbookContext";
 import LinkPanel from "../components/LinkPanel";
+import { CharacterBatchExport } from "../features/character/CharacterBatchExport";
+import { findEditableCharacterBook, linkedBookIds, prepareEditableCharacterBook, replaceCharacterBookLink } from "../features/character/embeddedWorldBook";
+import { WorldBookDialog } from "../features/worldbook/WorldBookDialog";
+import { getEmbeddedBook } from "../sillytavern/characterBook";
+import { isCharacterCardEmpty, type CharacterCard } from "../types/character";
+
+interface CardImport {
+  card: CharacterCard;
+  targetId?: string;
+  png?: Uint8Array;
+  notices: string[];
+}
 
 const STATUS_LABEL = {
   designing: "设计中",
@@ -12,7 +28,7 @@ const STATUS_LABEL = {
   modified: "已修改",
 } as const;
 
-export default function CharacterPage() {
+export default function CharacterPage({ onEditWorldBook }: { onEditWorldBook(id: string): void }) {
   const {
     cards,
     activeCard,
@@ -24,87 +40,136 @@ export default function CharacterPage() {
     addCard,
     removeActive,
     duplicateCard,
-    importToActive,
+    saveCard,
   } = useCharacterCtx();
-  const { pushSnapshot } = useWorkspace();
-  const [showJson, setShowJson] = useState(false);
+  const { ready, links, pushSnapshot, saveLinks, removeLinksFor } = useWorkspace();
+  const { books, appendBook } = useWorldBookCtx();
+  const [preview, setPreview] = useState<"card" | "original">();
+  const [batchOpen, setBatchOpen] = useState(false);
+  const [pendingImport, setPendingImport] = useState<CardImport>();
+  const [extractOnImport, setExtractOnImport] = useState(true);
+  const [exportOpen, setExportOpen] = useState(false);
+  const [importing, setImporting] = useState(false);
+  const [notice, setNotice] = useState("");
   const [linkOpen, setLinkOpen] = useState(false);
   const [error, setError] = useState("");
 
   if (!cards) return null;
+  const canImport = ready && books !== null && !importing;
+  const workingBooks = books ?? [];
+  const cardLabel = (card: CharacterCard, i: number) => card.name.trim() || `未命名角色 ${i + 1}`;
+  const original = getEmbeddedBook(activeCard?.extra.character_book);
+  const editable = activeCard ? findEditableCharacterBook(activeCard, workingBooks) : undefined;
+  const linked = activeCard ? linkedBookIds(links, activeCard.id) : new Set<string>();
+  const pendingBook = getEmbeddedBook(pendingImport?.card.extra.character_book);
+  const importTarget = cards.find(({ id }) => id === pendingImport?.targetId);
 
-  if (cards.length === 0 || !activeCard) {
+  async function chooseImport() {
+    setImporting(true);
+    setError("");
+    setNotice("");
+    try {
+      const file = await pickLocalFile(["json", "png"]);
+      if (!file) return;
+      const notices: string[] = [];
+      let card: CharacterCard;
+      let png: Uint8Array | undefined;
+      if (/\.png$/i.test(file.name)) {
+        const image = new Uint8Array(await file.arrayBuffer());
+        const { json, usedFallback } = readPngCard(image);
+        card = parseCharacterCard(json);
+        if (usedFallback) notices.push("PNG 的 ccv3 数据不可读，已使用 chara 数据。");
+        try {
+          png = writePngCard(image, {}, characterEmbeddedAssetPaths(card));
+        } catch {
+          notices.push("无法保留此 PNG 的封面，角色数据仍可导入。");
+        }
+      } else {
+        card = parseCharacterCard(await file.text());
+      }
+      setExtractOnImport(true);
+      setPendingImport({ card, png, notices, targetId: activeCard?.id });
+    } catch (err) {
+      setError("导入失败：" + (err instanceof Error ? err.message : String(err)));
+    } finally {
+      setImporting(false);
+    }
+  }
+
+  const saveWithSource = (card: CharacterCard, extract: boolean, previousBookId?: string) => {
+    const next = extract ? prepareEditableCharacterBook(card, workingBooks) : { card };
+    const nextCards = saveCard(next.card);
+    if (next.book) appendBook(next.book, false);
+    const nextLinks = replaceCharacterBookLink(links, card.id, previousBookId, next.card.embeddedWorldBookId);
+    // 原卡、可编辑书和联动使用同一份工作区更新。自动保存继续负责后续编辑。
+    void saveLinks(nextLinks, {
+      characters: nextCards, activeCharacterId: card.id,
+      ...(next.book && { worldbooks: [...workingBooks, next.book], worldbook: undefined }),
+    }, (err) => setError("工作区写入失败：" + String(err)));
+    return next.book;
+  };
+
+  const confirmImport = async () => {
+    if (!pendingImport || importing) return;
+    setImporting(true);
+    const card = { ...pendingImport.card, id: importTarget?.id ?? pendingImport.card.id };
+    const notices = [...pendingImport.notices];
+    try {
+      if (pendingImport.png) {
+        try {
+          card.coverId = await saveImportedCover(pendingImport.png);
+        } catch {
+          notices.push("封面保存失败，重新导出时可另选封面。");
+        }
+      }
+      const source = saveWithSource(card, extractOnImport, importTarget?.embeddedWorldBookId);
+      if (source) notices.push("已提取并关联世界书「" + source.name + "」。");
+      else if (pendingBook) notices.push("已保留原内嵌世界书，可在角色卡页面提取。");
+      setNotice(notices.join(" "));
+      setPendingImport(undefined);
+    } catch (err) {
+      setError("导入失败：" + (err instanceof Error ? err.message : String(err)));
+    } finally {
+      setImporting(false);
+    }
+  };
+
+  const importDialog = pendingImport && (
+    <WorldBookDialog title={"导入角色卡 · " + (pendingImport.card.name || "未命名")} close={() => {
+      if (!importing) setPendingImport(undefined);
+    }}>
+      <div className="space-y-3 text-sm">
+        {importTarget && (!isCharacterCardEmpty(importTarget) || importTarget.coverId || Object.keys(importTarget.extra).length > 0) &&
+          <p>将替换角色卡「{importTarget.name || "未命名"}」的内容。工作区已有世界书会继续保留。</p>}
+        {pendingBook && <label className="flex cursor-pointer items-start gap-2">
+          <input type="checkbox" className="mt-1" checked={extractOnImport} disabled={importing}
+            onChange={(event) => setExtractOnImport(event.target.checked)} />
+          <span>提取并关联「{typeof pendingBook.name === "string" && pendingBook.name || "未命名世界书"}」
+            （{pendingBook.entries.length} 条）为可编辑世界书。取消勾选时仅保留原内嵌数据。</span>
+        </label>}
+        {error && <p role="alert" className="text-danger">{error}</p>}
+        <div className="flex justify-end gap-2">
+          <button className="btn" disabled={importing} onClick={() => setPendingImport(undefined)}>取消</button>
+          <button className="btn btn-primary" disabled={importing} onClick={() => void confirmImport()}>
+            {importing ? "正在导入…" : "确认导入"}
+          </button>
+        </div>
+      </div>
+    </WorldBookDialog>
+  );
+
+  if (!activeCard) {
     return (
       <div className="flex h-full flex-col items-center justify-center gap-4">
         <p className="text-sm text-muted">还没有角色卡</p>
-        <button className="btn btn-primary" onClick={addCard}>
-          + 新建角色卡
-        </button>
+        <button className="btn btn-primary" onClick={addCard}>+ 新建角色卡</button>
+        <button className="btn" disabled={!canImport} onClick={() => void chooseImport()}>导入 JSON / PNG</button>
+        {error && <p role="alert" className="text-sm text-danger">{error}</p>}
+        {importDialog}
       </div>
     );
   }
-
-  const hasContent =
-    activeCard.name.trim() !== "" || activeCard.description.trim() !== "";
-
-  const cardLabel = (c: { name: string }, i: number) =>
-    c.name.trim() || `未命名角色 ${i + 1}`;
-
-  const handleImport = async () => {
-    if (hasContent && !window.confirm("导入将替换当前这张卡的内容，是否继续？"))
-      return;
-    try {
-      const file = await importTextFile(["json"]);
-      if (!file) return;
-      importToActive(file.text);
-      setError("");
-    } catch (e) {
-      setError(`导入失败：${e instanceof Error ? e.message : String(e)}`);
-    }
-  };
-
-  const handleExport = async () => {
-    // 导出前预检：关键字段为空时提醒（需求：防半成品卡进 ST）
-    const missing: string[] = [];
-    if (!activeCard.name.trim()) missing.push("角色名称");
-    if (!activeCard.description.trim()) missing.push("描述");
-    if (!activeCard.first_mes.trim()) missing.push("首条消息");
-    if (
-      missing.length &&
-      !window.confirm(
-        `以下关键字段仍为空：${missing.join("、")}。\n确定仍要导出吗？`,
-      )
-    )
-      return;
-    try {
-      const name = (activeCard.name.trim() || "character") + ".json";
-      await exportTextFile(name, characterCardToJsonText(activeCard));
-      setError("");
-    } catch (e) {
-      setError(`导出失败：${e instanceof Error ? e.message : String(e)}`);
-    }
-  };
-
-  const handleExportPng = async () => {
-    const missing: string[] = [];
-    if (!activeCard.name.trim()) missing.push("角色名称");
-    if (!activeCard.first_mes.trim()) missing.push("首条消息");
-    if (
-      missing.length &&
-      !window.confirm(`以下关键字段仍为空：${missing.join("、")}。\n确定仍要导出吗？`)
-    )
-      return;
-    try {
-      const png = await buildPngCard(
-        activeCard.name,
-        characterCardToJsonText(activeCard),
-      );
-      await exportBinaryFile((activeCard.name.trim() || "character") + ".card.png", png);
-      setError("");
-    } catch (e) {
-      setError(`PNG 导出失败：${e instanceof Error ? e.message : String(e)}`);
-    }
-  };
+  const hasContent = !isCharacterCardEmpty(activeCard) || Boolean(original);
 
   const handleRemove = () => {
     const idx = cards.findIndex((c) => c.id === activeId);
@@ -116,6 +181,7 @@ export default function CharacterPage() {
     )
       return;
     removeActive();
+    removeLinksFor({ kind: "character", id: activeCard.id });
   };
 
   const set =
@@ -170,31 +236,52 @@ export default function CharacterPage() {
             : "修改后自动保存"}
         </span>
         <div className="flex-1" />
-        <button className="btn" onClick={() => void handleImport()}>
-          导入JSON
+        <button className="btn" disabled={!canImport} onClick={() => void chooseImport()}>
+          导入 JSON / PNG
         </button>
-        <button className="btn" onClick={() => setShowJson(true)}>
+        <button className="btn" onClick={() => setPreview("card")}>
           查看JSON
         </button>
-        <button className="btn btn-primary" onClick={() => void handleExport()}>
-          导出JSON
+        <button className="btn btn-primary" disabled={books === null} onClick={() => setExportOpen(true)}>
+          导出角色卡
         </button>
-        <button className="btn" onClick={() => void handleExportPng()} title="导出 SillyTavern 通用 PNG 角色卡">
-          导出PNG
-        </button>
+        <button className="btn" disabled={!ready || books === null} onClick={() => setBatchOpen(true)}>批量导出</button>
         <button className="btn text-danger" onClick={handleRemove} title="删除当前卡">
           删除
         </button>
       </div>
 
+      {notice && <p role="status" className="border-b border-border px-4 py-2 text-xs text-muted">{notice}</p>}
       {error && (
-        <div className="border-b border-border bg-danger/10 px-4 py-2 text-xs text-danger">
+        <div role="alert" className="border-b border-border bg-danger/10 px-4 py-2 text-xs text-danger">
           {error}
         </div>
       )}
 
       <div className="min-h-0 flex-1 overflow-y-auto p-4">
         <div className="mx-auto max-w-3xl space-y-5 pb-8 xl:max-w-4xl 2xl:max-w-5xl">
+          {original && (
+            <section className="card space-y-2 p-3">
+              <h2 className="text-sm font-semibold">内嵌世界书 · {typeof original.name === "string" && original.name || "未命名世界书"}</h2>
+              <p className="text-xs text-muted">
+                原内嵌书 {original.entries.length} 条
+                {editable ? " · 已关联「" + (editable.name || "未命名世界书") + "」" + editable.entries.length + " 条 · 默认导出编辑版" :
+                  card.embeddedWorldBookId ? " · 关联编辑版已失效，默认导出原内嵌书" : " · 尚未提取"}
+              </p>
+              <div className="flex flex-wrap gap-2">
+                <button className="btn" onClick={() => setPreview("original")}>查看原内嵌书</button>
+                {editable ? <>
+                  <button className="btn" onClick={() => onEditWorldBook(editable.id)}>编辑关联世界书</button>
+                  {!linked.has(editable.id) && <button className="btn" onClick={() =>
+                    void saveLinks(replaceCharacterBookLink(links, card.id, undefined, editable.id))
+                  }>恢复 AI 联动</button>}
+                </> : <button className="btn" disabled={!ready || books === null} onClick={() => {
+                  const source = saveWithSource(card, true, card.embeddedWorldBookId);
+                  if (source) setNotice("已提取并关联世界书「" + source.name + "」。");
+                }}>提取并关联</button>}
+              </div>
+            </section>
+          )}
           <Field label="角色名称 name" hint="单行" aiField="name">
             <input
               className="input"
@@ -376,12 +463,20 @@ export default function CharacterPage() {
         </div>
       </div>
 
-      {showJson && (
-        <JsonPreview
-          json={characterCardToJsonText(card)}
-          onClose={() => setShowJson(false)}
+      {importDialog}
+      {preview && (
+        <JsonPreview title={preview === "original" ? "原内嵌世界书 JSON" : "角色卡 JSON"}
+          json={preview === "original" ? JSON.stringify(card.extra.character_book, null, 2) :
+            prepareCharacterExport(card, [], editable ? "edited" : "keep", { container: "json", version: "v2" }, editable).json}
+          onClose={() => setPreview(undefined)}
         />
       )}
+      {exportOpen && (
+        <CharacterExportDialog key={card.id} card={card} books={workingBooks}
+          linkedIds={linked} onClose={() => setExportOpen(false)} />
+      )}
+      {batchOpen && <CharacterBatchExport cards={cards} books={workingBooks} links={links} activeId={card.id}
+        onClose={() => setBatchOpen(false)} />}
       {linkOpen && (
         <LinkPanel
           self={{ kind: "character", id: card.id }}
@@ -482,7 +577,7 @@ function Field({
   );
 }
 
-function JsonPreview({ json, onClose }: { json: string; onClose: () => void }) {
+function JsonPreview({ json, title, onClose }: { json: string; title: string; onClose: () => void }) {
   const [copied, setCopied] = useState(false);
   return (
     <div
@@ -494,7 +589,7 @@ function JsonPreview({ json, onClose }: { json: string; onClose: () => void }) {
         onClick={(e) => e.stopPropagation()}
       >
         <div className="flex h-11 shrink-0 items-center gap-2 border-b border-border px-4">
-          <span className="text-sm font-semibold">角色卡 JSON</span>
+          <span className="text-sm font-semibold">{title}</span>
           <div className="flex-1" />
           <button
             className="btn"

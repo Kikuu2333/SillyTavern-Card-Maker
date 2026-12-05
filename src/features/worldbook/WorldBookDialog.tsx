@@ -2,10 +2,11 @@ import { useEffect, useId, useRef, useState, type ReactNode } from "react";
 import type { FolderId, WorldBookFolder } from "../../types/worldbook";
 import type { EntryReorder, indexWorldBook } from "./folders";
 
-export function WorldBookDialog({ title, close, children }: {
+export function WorldBookDialog({ title, close, children, wide }: {
   title: string;
   close(): void;
   children: ReactNode;
+  wide?: boolean;
 }) {
   const dialogRef = useRef<HTMLDialogElement>(null);
   const titleId = useId();
@@ -20,7 +21,8 @@ export function WorldBookDialog({ title, close, children }: {
     <dialog
       ref={dialogRef}
       aria-labelledby={titleId}
-      className="m-auto max-h-[85vh] w-[min(32rem,calc(100%-2rem))] overflow-y-auto rounded-lg border border-border bg-panel p-5 text-text shadow-xl backdrop:bg-black/50"
+      className={"m-auto max-h-[85vh] overflow-y-auto rounded-lg border border-border bg-panel p-5 text-text shadow-xl backdrop:bg-black/50 " +
+        (wide ? "w-[min(50rem,calc(100%-2rem))]" : "w-[min(32rem,calc(100%-2rem))]")}
       onCancel={(event) => { event.preventDefault(); close(); }}
     >
       <div className="mb-4 flex items-center justify-between gap-2">

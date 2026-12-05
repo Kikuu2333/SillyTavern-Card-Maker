@@ -36,6 +36,9 @@ jobs:
           pnpm test:workspace
           pnpm test:worldbook
           pnpm test:ai-context
+          pnpm test:character-export
+          pnpm test:character-cover
+          pnpm test:batch-export
       - name: Build Windows installer
         run: pnpm tauri build --bundles nsis -- --locked
       - uses: actions/upload-artifact@v4

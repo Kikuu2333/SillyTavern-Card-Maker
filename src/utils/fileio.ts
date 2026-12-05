@@ -7,6 +7,18 @@ export function isTauri(): boolean {
   return typeof window !== "undefined" && "__TAURI_INTERNALS__" in window;
 }
 
+/** WebView 文件选择器只授予对本次选中文件的读取访问。 */
+export function pickLocalFile(extensions: string[]): Promise<File | null> {
+  return new Promise((resolve) => {
+    const input = document.createElement("input");
+    input.type = "file";
+    input.accept = extensions.map((extension) => "." + extension).join(",");
+    input.oncancel = () => resolve(null);
+    input.onchange = () => resolve(input.files?.[0] ?? null);
+    input.click();
+  });
+}
+
 /** 让用户选择一个文本文件并读取内容；取消返回 null。extensions 传空数组表示任意文件 */
 export async function importTextFile(
   extensions: string[],
@@ -51,6 +63,7 @@ export async function importTextFile(
 export async function exportBinaryFile(
   defaultName: string,
   data: Uint8Array,
+  createNew = false,
 ): Promise<boolean> {
   if (isTauri()) {
     const { save } = await import("@tauri-apps/plugin-dialog");
@@ -60,7 +73,7 @@ export async function exportBinaryFile(
       filters: [{ name: "PNG", extensions: ["png"] }],
     });
     if (typeof path !== "string") return false;
-    await writeFile(path, data);
+    await writeFile(path, data, { createNew });
     return true;
   }
   const blob = new Blob([data as BlobPart], { type: "image/png" });
@@ -131,6 +144,7 @@ export async function exportTextFile(
   defaultName: string,
   text: string,
   extensions: string[] = ["json"],
+  createNew = false,
 ): Promise<boolean> {
   if (isTauri()) {
     const { save } = await import("@tauri-apps/plugin-dialog");
@@ -140,7 +154,7 @@ export async function exportTextFile(
       filters: [{ name: "JSON", extensions }],
     });
     if (typeof path !== "string") return false;
-    await writeTextFile(path, text);
+    await writeTextFile(path, text, { createNew });
     return true;
   }
 

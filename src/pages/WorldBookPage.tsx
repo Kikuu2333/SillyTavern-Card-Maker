@@ -9,6 +9,8 @@ import { worldBookToJsonText } from "../sillytavern/worldbook";
 import { useWorkspace } from "../storage/workspaceContext";
 import type { FolderId, WorldBook, WorldBookEntry, WorldBookFolder } from "../types/worldbook";
 import { importTextFile, exportTextFile } from "../utils/fileio";
+import { BatchExportDialog } from "../components/BatchExportDialog";
+import { BatchItemPicker } from "../components/BatchItemPicker";
 
 type Editor = ReturnType<typeof useWorldBookCtx>;
 type FileAction = "import" | "export" | "backup" | "restore";
@@ -26,11 +28,15 @@ function bookLabel(book: WorldBook, i: number) {
 export default function WorldBookPage() {
   const wb = useWorldBookCtx();
   const [fileOpen, setFileOpen] = useState(false);
+  const [batchSelection, setBatchSelection] = useState<Set<string>>();
   const [error, setError] = useState("");
   const [editVersion, setEditVersion] = useState(0);
   const book = wb.activeBook;
 
   if (!wb.books) return null;
+  const allBooks = wb.books;
+  const selectedBooks = allBooks.filter(({ id }) => batchSelection?.has(id));
+  const openBatch = () => setBatchSelection(new Set(book ? [book.id] : []));
 
   const handleFile = async (action: FileAction) => {
     setFileOpen(false);
@@ -74,6 +80,7 @@ export default function WorldBookPage() {
           books={wb.books}
           wb={wb}
           openFiles={() => setFileOpen(true)}
+          openBatch={openBatch}
         />
       ) : (
         <div className="flex flex-1 flex-col items-center justify-center gap-4">
@@ -93,6 +100,7 @@ export default function WorldBookPage() {
               <div className="flex flex-wrap gap-2">
                 <button className="btn" onClick={() => void handleFile("import")}>导入标准 JSON</button>
                 {book && <button className="btn" onClick={() => void handleFile("export")}>导出标准 JSON</button>}
+                {book && <button className="btn" onClick={() => { setFileOpen(false); openBatch(); }}>批量导出标准 JSON</button>}
               </div>
             </div>
             <div className="space-y-2 border-t border-border pt-4">
@@ -106,15 +114,26 @@ export default function WorldBookPage() {
           </div>
         </WorldBookDialog>
       )}
+      {batchSelection && (
+        <BatchExportDialog title="批量导出世界书" count={selectedBooks.length} onClose={() => setBatchSelection(undefined)}
+          makeFiles={() => selectedBooks.map((selected) => ({
+            name: selected.name, fallback: "worldbook", extension: "json",
+            contents: () => ({ data: worldBookToJsonText(selected) }),
+          }))}>
+          <BatchItemPicker label="世界书" selection={batchSelection} onChange={setBatchSelection}
+            items={allBooks.map((item, i) => ({ id: item.id, name: bookLabel(item, i), detail: item.entries.length + " 条" }))} />
+        </BatchExportDialog>
+      )}
     </div>
   );
 }
 
-function WorldBookEditor({ book, books, wb, openFiles }: {
+function WorldBookEditor({ book, books, wb, openFiles, openBatch }: {
   book: WorldBook;
   books: WorldBook[];
   wb: Editor;
   openFiles(): void;
+  openBatch(): void;
 }) {
   const { pushSnapshot } = useWorkspace();
   const [search, setSearch] = useState("");
@@ -307,6 +326,7 @@ function WorldBookEditor({ book, books, wb, openFiles }: {
         </span>
         <div className="flex-1" />
         <button className="btn shrink-0" onClick={openFiles}>导入 / 导出</button>
+        <button className="btn shrink-0" onClick={openBatch}>批量导出</button>
         <button
           className="btn shrink-0 text-danger"
           onClick={() => {

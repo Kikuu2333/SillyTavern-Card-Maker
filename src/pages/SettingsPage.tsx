@@ -274,7 +274,7 @@ function ProfileCard({
         </label>
 
         <label className="block">
-          <span className="label">API Key</span>
+          <span className="label">API Key{profile.type === "openai" ? "（服务无需认证时可留空）" : ""}</span>
           <div className="flex gap-2">
             <input
               className="input"
@@ -339,6 +339,25 @@ function ProfileCard({
                     }}
                     placeholder={MODEL_PLACEHOLDER[profile.type]}
                   />
+                  <input
+                    className="input w-28 shrink-0"
+                    type="number"
+                    min="1"
+                    disabled={!m.trim()}
+                    aria-label={m + " · 上下文窗口 Token"}
+                    title="单模型上下文窗口，留空使用配置的默认值"
+                    placeholder="窗口 Token"
+                    value={profile.modelContextTokens?.[m.trim()] ?? ""}
+                    onChange={(event) => {
+                      const modelContextTokens = { ...profile.modelContextTokens };
+                      const value = Number(event.target.value);
+                      if (value > 0) Object.defineProperty(modelContextTokens, m.trim(), {
+                        value, enumerable: true, configurable: true, writable: true,
+                      });
+                      else delete modelContextTokens[m.trim()];
+                      onChange({ modelContextTokens });
+                    }}
+                  />
                   <button
                     className={
                       "btn shrink-0 text-xs " +
@@ -380,11 +399,11 @@ function ProfileCard({
         </div>
 
         <label className="block">
-          <span className="label">上下文长度 Token（容量预检，默认 128,000）</span>
+          <span className="label">配置默认上下文窗口 Token（未指定时按 128,000 估算）</span>
           <input
             className="input"
             type="number"
-            min="1000"
+            min="1"
             value={profile.contextTokens ?? ""}
             onChange={(e) =>
               onChange({

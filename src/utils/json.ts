@@ -35,3 +35,8 @@ export function tryParseJsonObject(raw: string): Record<string, unknown> | null 
     ? (parsed as Record<string, unknown>)
     : null;
 }
+
+export function asRecord(value: unknown): Record<string, unknown> {
+  return value && typeof value === "object" && !Array.isArray(value)
+    ? value as Record<string, unknown> : {};
+}

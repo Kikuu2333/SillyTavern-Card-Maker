@@ -2,6 +2,7 @@ import type { ApiProfile, ProviderType, ReasoningEffort } from "./types";
 import { isTauri } from "../utils/fileio";
 import { contextWarning, DEFAULT_OUTPUT_RESERVE, estimateContext, type ContextBudget, type ContextPart } from "./contextBudget";
 import { extractErrorMessage } from "./http";
+import { openAiAuth, openAiEndpoint } from "./providers/openai";
 import { consumeSse, extractDelta, extractUsage, fullFromJson, type UsageInfo } from "./sse";
 
 /**
@@ -91,6 +92,7 @@ async function rawFetch(url: string, init: RequestInit): Promise<Response> {
 
 export interface PreparedChatRequest {
   url: string;
+  configurationError?: string;
   init: RequestInit;
   budget: ContextBudget;
   provider: ProviderType;
@@ -111,9 +113,9 @@ export function prepareChatRequest(opts: ChatRequestOptions): PreparedChatReques
   const prepare = (url: string, headers: Record<string, string>, body: Record<string, unknown>, reserve: number) => ({
     url,
     provider,
-    apiKey: opts.profile.apiKey,
+    apiKey: provider === "openai" ? opts.profile.apiKey.trim() : opts.profile.apiKey,
     init: { method: "POST", headers: { "Content-Type": "application/json", ...headers }, body: JSON.stringify(body) },
-    budget: estimateContext(opts.profile, reserve, systemParts, messageParts),
+    budget: estimateContext(opts.profile, opts.model, reserve, systemParts, messageParts),
   });
   const base = opts.profile.baseUrl.replace(/\/+$/, "");
   const temperature =
@@ -130,8 +132,13 @@ export function prepareChatRequest(opts: ChatRequestOptions): PreparedChatReques
       ...(maxTokens !== undefined && { max_tokens: maxTokens }),
     };
     applyEffort(provider, body, opts.effort, maxTokens);
-    return prepare(`${base}/chat/completions`, { Authorization: `Bearer ${opts.profile.apiKey}` },
-      body, maxTokens ?? DEFAULT_OUTPUT_RESERVE);
+    const request = prepare("", openAiAuth(opts.profile.apiKey), body, maxTokens ?? DEFAULT_OUTPUT_RESERVE);
+    try {
+      request.url = openAiEndpoint(opts.profile.baseUrl, "chat/completions");
+      return request;
+    } catch (err) {
+      return { ...request, configurationError: err instanceof Error ? err.message : String(err) };
+    }
   }
 
   if (provider === "gemini") {
@@ -176,9 +183,10 @@ export async function chatStream(opts: ChatStreamOptions) {
 }
 
 export async function sendChatRequest(
-  { url, init, provider, apiKey }: PreparedChatRequest,
+  { url, init, provider, apiKey, configurationError }: PreparedChatRequest,
   opts: StreamCallbacks,
 ): Promise<{ text: string; reasoning: string; usage?: UsageInfo }> {
+  if (configurationError) throw new Error(configurationError);
   const fetchRequest = async (options: RequestInit) => {
     try {
       return await rawFetch(url, { ...options, signal: opts.signal });
@@ -189,42 +197,43 @@ export async function sendChatRequest(
     }
   };
   let resp = await fetchRequest(init);
-  if (!resp.ok) {
+  const optional = ["stream_options", "reasoning_effort"] as const;
+  const payload = provider === "openai" && !resp.ok ? JSON.parse(String(init.body)) as Record<string, unknown> : {};
+  while (!resp.ok) {
     const body = await resp.text();
-    // 一些兼容端点只接受基本流式参数。仅在服务端明确拒绝 usage 参数时重试。
-    if (provider !== "openai" || ![400, 422].includes(resp.status) ||
-        !/stream_options|include_usage/i.test(body) ||
+    // Retry only fields the server explicitly rejected, keeping the prompt and output limit.
+    const rejected = optional.filter((key) => key in payload &&
+      (key === "stream_options" ? /stream_options|include_usage/i : /reasoning_effort/i).test(body));
+    if (![400, 422].includes(resp.status) || rejected.length === 0 ||
         !/unsupported|unknown|unexpected|unrecognized|not (supported|allowed|permitted)|extra_forbidden|extra inputs|不支持/i.test(body)) {
       throw requestError(body, apiKey, resp.status, resp.statusText);
     }
-    const payload = JSON.parse(String(init.body));
-    delete payload.stream_options;
+    for (const key of rejected) delete payload[key];
     resp = await fetchRequest({ ...init, body: JSON.stringify(payload) });
-    if (!resp.ok) throw requestError(await resp.text(), apiKey, resp.status, resp.statusText);
   }
 
   const contentType = resp.headers.get("content-type") ?? "";
-  const isSse = contentType.includes("text/event-stream");
-  const stream = resp.body;
-
-  // 降级：服务端忽略 stream 参数，直接返回完整 JSON
-  if (!isSse || !stream) {
+  let stream = contentType.toLowerCase().includes("text/event-stream") ? resp.body : null;
+  if (!stream) {
     const raw = await resp.text();
-    const full = fullFromJson(provider, raw);
-    let parsed: Record<string, unknown> | undefined;
-    try {
-      parsed = JSON.parse(raw) as Record<string, unknown>;
-    } catch {
-      // 非 JSON 响应由内容解析失败处理。
+    if (provider === "openai" && /^(?:data:|event:|id:|retry:|:)/.test(raw.trimStart())) {
+      stream = new Blob([raw]).stream();
+    } else {
+      const full = fullFromJson(provider, raw);
+      let parsed: Record<string, unknown> | undefined;
+      try {
+        parsed = JSON.parse(raw) as Record<string, unknown>;
+      } catch {
+        // 非 JSON 响应体。
+      }
+      if (parsed?.error) throw requestError(raw, apiKey);
+      if (full.reasoning) opts.onReasoning?.(full.reasoning);
+      if (full.text) {
+        opts.onDelta(full.text);
+        return { text: full.text, reasoning: full.reasoning, usage: extractUsage(provider, parsed) };
+      }
+      throw new Error("AI 返回了无法解析的内容");
     }
-    if (parsed?.error) throw requestError(raw, apiKey);
-    const usage = extractUsage(provider, parsed);
-    if (full.reasoning) opts.onReasoning?.(full.reasoning);
-    if (full.text) {
-      opts.onDelta(full.text);
-      return { text: full.text, reasoning: full.reasoning, usage };
-    }
-    throw new Error("AI 返回了无法解析的内容");
   }
 
   let text = "";

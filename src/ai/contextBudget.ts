@@ -46,6 +46,7 @@ function estimateWeight(text: string) {
 
 export function estimateContext(
   profile: ApiProfile,
+  model: string,
   outputReserve: number,
   system: ContextPart[],
   messages: ContextPart[][],
@@ -63,7 +64,9 @@ export function estimateContext(
     .filter(({ tokens }) => tokens > 0)
     .sort((a, b) => b.tokens - a.tokens);
   const input = categories.reduce((total, { tokens }) => total + tokens, 0);
-  const window = profile.contextTokens && profile.contextTokens > 0 ? profile.contextTokens : DEFAULT_CONTEXT_WINDOW;
+  const window = [profile.modelContextTokens?.[model], profile.contextTokens]
+    .find((tokens): tokens is number => typeof tokens === "number" && Number.isFinite(tokens) && tokens > 0)
+    ?? DEFAULT_CONTEXT_WINDOW;
   return { input, outputReserve, window, excess: Math.max(0, input + outputReserve - window), categories };
 }
 

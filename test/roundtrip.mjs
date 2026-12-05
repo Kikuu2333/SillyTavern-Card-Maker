@@ -2,7 +2,7 @@ import assert from "node:assert";
 import { parseCharacterCard, buildCharacterCardJson } from "./character.mjs";
 import { parseWorldBook, buildWorldBookJson } from "./worldbook.mjs";
 import { parsePreset, buildPresetJson } from "./preset.mjs";
-import { buildPngCard } from "./tmp-converter-pngcard.mjs";
+import { drawTextCover, writePngCard } from "./tmp-converter-pngcard.mjs";
 import { newEntry, newWorldBook } from "./tmp-converter-worldbook.mjs";
 
 // 1. V1 平铺导入
@@ -51,10 +51,10 @@ assert.equal(out.spec, "chara_card_v2");
 assert.equal(out.spec_version, "2.0");
 assert.equal(out.name, "B"); // 根级平铺副本
 assert.equal(out.data.name, "B");
-assert.equal(out.data.nickname, "NB"); // 未知字段写回 data
+assert.equal(out.data.extensions["stcm/ccv3_fields"].nickname, "NB"); // V3 字段保存在兼容扩展
 assert.deepEqual(out.tags, ["x", "y"]); // 空项清理
 assert.deepEqual(out.data.alternate_greetings, ["g1"]);
-assert.deepEqual(out.data.extensions, { foo: 1 });
+assert.equal(out.data.extensions.foo, 1);
 assert.deepEqual(out.data.character_book.entries, [{ keys: ["k"], content: "c" }]);
 
 // 5. code fence 容错
@@ -179,7 +179,7 @@ assert.equal(edited.folderId, undefined);
 assert.equal(edited.displayOrder, undefined);
 
 // 14. PNG 角色卡写入 chara 块，提取的角色卡 JSON 可以交给现有导入器。
-const basePng = Buffer.from("iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+aV1sAAAAASUVORK5CYII=", "base64");
+const basePng = Buffer.from("iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR4nGPwCoiqBwADUAF0yfv/fQAAAABJRU5ErkJggg==", "base64");
 globalThis.document = {
   createElement(tag) {
     assert.equal(tag, "canvas");
@@ -195,7 +195,7 @@ globalThis.document = {
 };
 try {
   const card = buildCharacterCardJson({ ...c4, name: "示例角色" });
-  const png = Buffer.from(await buildPngCard(card.name, JSON.stringify(card)));
+  const png = Buffer.from(writePngCard(await drawTextCover(card.name), { chara: JSON.stringify(card) }));
   assert.deepEqual(png.subarray(0, 33), basePng.subarray(0, 33));
   const end = 33 + 12 + png.readUInt32BE(33);
   assert.equal(png.toString("ascii", 37, 41), "tEXt");

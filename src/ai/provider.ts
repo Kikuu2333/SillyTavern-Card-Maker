@@ -15,7 +15,7 @@ export async function testProfileConnection(
   modelOverride?: string,
 ): Promise<number> {
   if (!profile.baseUrl.trim()) throw new Error("请填写 Base URL");
-  if (!profile.apiKey.trim()) throw new Error("请填写 API Key");
+  if (profile.type !== "openai" && !profile.apiKey.trim()) throw new Error("请填写 API Key");
   const model = modelOverride?.trim() || profile.models[0];
   if (!model) throw new Error("请至少填写一个 Model");
 
@@ -33,7 +33,7 @@ export async function listProfileModels(
   profile: ApiProfile,
 ): Promise<string[]> {
   if (!profile.baseUrl.trim()) throw new Error("请填写 Base URL");
-  if (!profile.apiKey.trim()) throw new Error("请填写 API Key");
+  if (profile.type !== "openai" && !profile.apiKey.trim()) throw new Error("请填写 API Key");
 
   switch (profile.type) {
     case "openai":

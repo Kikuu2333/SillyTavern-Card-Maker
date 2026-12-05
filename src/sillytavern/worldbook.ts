@@ -31,6 +31,7 @@ function asRecord(v: unknown): Record<string, unknown> {
 
 const KNOWN_ENTRY_FIELDS = new Set([
   "uid",
+  "id",
   "name",
   "comment",
   "key",
@@ -48,16 +49,21 @@ const KNOWN_ENTRY_FIELDS = new Set([
   "position",
 ]);
 
-function parseEntry(raw: unknown): WorldBookEntry {
+function parseEntry(raw: unknown, key?: string): WorldBookEntry {
   const o = asRecord(raw);
+  const sourceId = o.uid ?? o.id ?? key;
+  const rawPosition = o.position ?? asRecord(o.extensions).position;
   const position =
-    o.position === 1 || o.position === "after" ? "after" :
-      typeof o.position === "number" && Number.isFinite(o.position) && o.position !== 0 ? o.position : "before";
+    rawPosition === 1 || rawPosition === "after" || rawPosition === "after_char" ? "after" :
+      typeof rawPosition === "number" && Number.isFinite(rawPosition) && rawPosition !== 0 ? rawPosition : "before";
   const secondaryKeys = normalizeWorldBookKeywords(o.keysecondary ?? o.secondary_keys);
   // 未知字段保留
   const extra = Object.fromEntries(Object.entries(o).filter(([key]) => !KNOWN_ENTRY_FIELDS.has(key)));
   return {
     id: genId(),
+    ...(typeof sourceId === "number" || typeof sourceId === "string" ? { sourceId } : {}),
+    ...(typeof o.name === "string" && typeof o.comment === "string" && o.name !== o.comment
+      ? { sourceComment: o.comment } : {}),
     folderId: null,
     name: asStr(o.name ?? o.comment),
     keys: normalizeWorldBookKeywords(o.key ?? o.keys ?? o.keywords),
@@ -83,16 +89,16 @@ export function parseWorldBook(raw: string): WorldBook {
 
   // 兼容顶层即数组
   if (Array.isArray(parsed)) {
-    return { ...newWorldBook(), entries: parsed.map(parseEntry) };
+    return { ...newWorldBook(), entries: parsed.map((entry) => parseEntry(entry)) };
   }
 
   const obj = asRecord(parsed);
   const rawEntries = obj.entries;
   let list: WorldBookEntry[];
   if (Array.isArray(rawEntries)) {
-    list = rawEntries.map(parseEntry);
+    list = rawEntries.map((entry) => parseEntry(entry));
   } else if (rawEntries && typeof rawEntries === "object") {
-    list = Object.values(rawEntries).map(parseEntry);
+    list = Object.entries(rawEntries).map(([key, entry]) => parseEntry(entry, key));
   } else {
     // 单个条目对象
     if ("content" in obj || "key" in obj || "keys" in obj) {
@@ -175,7 +181,7 @@ function validWorldInfoValue(key: string, value: unknown, fallback: unknown): bo
   return typeof value === type && (typeof value !== "number" || Number.isFinite(value));
 }
 
-function worldInfoOptions(extra: Record<string, unknown>): Record<string, unknown> {
+export function worldInfoOptions(extra: Record<string, unknown>): Record<string, unknown> {
   const result = Object.fromEntries(Object.entries(extra).filter(([key]) => !KNOWN_ENTRY_FIELDS.has(key)));
   const extensions = asRecord(result.extensions);
   if (result.extensions !== undefined && result.extensions !== null && result.extensions !== extensions) {
@@ -207,7 +213,7 @@ export function buildWorldBookJson(wb: WorldBook): Record<string, unknown> {
       name: e.name,
       key: normalizeWorldBookKeywords(e.keys),
       keysecondary: normalizeWorldBookKeywords(e.secondaryKeys),
-      comment: e.name,
+      comment: e.sourceComment ?? e.name,
       content: e.content,
       disable: !e.enabled,
       order: asNum(e.order, 100),
