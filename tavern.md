@@ -280,3 +280,14 @@ ChatPanel 接收可选 `controller`（character/worldbook/preset 各自提供）
 4. 新增主题 → global.css 加 `html.<id>` 块 + ThemeId/THEME_LABELS/applyThemeClass/THEME_EFFECT 四处同步
 5. 涉及 workspace 新字段 → 在 Workspace 接口加可选字段 + 加载时 normalize 兜底 + 旧数据迁移路径
 6. 提交前：`pnpm build`（含 tsc）零错误
+
+
+## 第一阶段第二批开发记录
+
+- 基线为远端 `main` 的 `ed050f9`，包含第一批工作区和附件修改及 Windows NSIS 工作流。
+- `WorldBook.folders` 保存 `{ id, parentId, name }`。同级文件夹取此数组中的相对顺序。`WorldBookEntry.folderId` 为 `null` 时表示根目录，`displayOrder` 仅在目录内排序。缺少显示序号时按原始数组顺序排在显式排序的条目之后。复制条目沿用目录和显示位置，复制世界书重建文件夹与条目 ID。
+- 原有标准导出的 UID、同优先级条目顺序和 AI 联动参考范围均依赖 `entries` 数组。组织操作只改关系和显示序号，保留该数组的语义顺序。已有转换器会丢弃次要关键词以及 0/1 以外的位置，本批补齐读取与写回，并保留世界书级未知扩展。旧版已丢失且存档中无原值的字段需由原始标准 JSON 重新导入。
+- `worldbookData.ts` 兼容旧单本和多本数据，修复失效引用及循环，首次保存后清理旧单本字段。文件夹变化立即排入原工作区写队列，正文沿用原有 500ms 防抖。应用目录、标识与第一批的工作区、聊天及 API 数据共用机制保持原状。
+- `indexWorldBook(book)` 提供 `entriesInFolder(id, recursive)`、`entryPath(entryId)`、`resolveSelection(folderIds, entryIds)`。文件夹和条目 ID 以单本为范围，跨范围合并时按稳定条目 ID 去重，返回原始条目数组顺序。`null` 是根目录，递归选根即为全书。目录遍历和循环修复使用迭代。
+- 应用内自动及手动存档沿用现有世界书快照，恢复时走同一归一化路径。外部备份使用 `{ format: "stcm.worldbook", version: 1, book }`，恢复为独立世界书，保留书内 ID。应用内 AI 撤销只撤销 AI 对条目的变动，避免回退随后的移动或目录修改。
+- 自动验证命令为 `pnpm exec tsc --noEmit`、`pnpm build`、`pnpm test:converter`、`pnpm test:workspace`、`pnpm test:worldbook`。Windows 工作流在 PR 上检出 PR head SHA。

@@ -8,9 +8,8 @@ import {
   type ReactNode,
 } from "react";
 import { useWorldBooks } from "./useWorldBook";
-import type { WorldBook, WorldBookEntry } from "../../types/worldbook";
-import { genId } from "../../utils/id";
-import { newEntry } from "../../types/worldbook";
+import { newEntry, type WorldBookEntry } from "../../types/worldbook";
+import { normalizeWorldBook } from "./worldbookData";
 import { parseAiEntries, entryPatchFromAi } from "../../sillytavern/worldbook";
 import { chatStream } from "../../ai/chat";
 import {
@@ -26,24 +25,7 @@ import type {
   ChatPanelController,
 } from "../character/characterContext";
 
-/** 世界书域上下文（多本 + AI 动作 + 撤销） */
-
-interface WorldBookCtx {
-  books: WorldBook[] | null;
-  activeBook: WorldBook | null;
-  activeId: string | null;
-  savedAt: Date | null;
-  selectBook(id: string): void;
-  addBook(): string;
-  removeActiveBook(): void;
-  updateBook(patch: Partial<WorldBook>): void;
-  updateEntry(id: string, patch: Partial<WorldBookEntry>): void;
-  addEntry(): string;
-  duplicateEntry(id: string): void;
-  removeEntry(id: string): void;
-  removeEntries(ids: Set<string>): void;
-  duplicateEntries(ids: Set<string>): void;
-  importFromText(text: string): void;
+interface WorldBookCtx extends Omit<ReturnType<typeof useWorldBooks>, "setBooks" | "updateBookById"> {
   controller: ChatPanelController;
   modifyEntryContent(entryId: string, instruction: string): Promise<ApplyResult>;
   undoDepth: number;
@@ -51,31 +33,53 @@ interface WorldBookCtx {
   restoreSnapshot(data: unknown): void;
 }
 
+interface EntryChange {
+  before: WorldBookEntry;
+  patch: Partial<WorldBookEntry>;
+}
+
+type AiUndo = { bookId: string } & (
+  { added: Set<string> } | { changes: Map<string, EntryChange> }
+);
+
+function undoEntryChange(entry: WorldBookEntry, { before, patch }: EntryChange): WorldBookEntry {
+  // 恢复 AI 改动的字段，同时保留之后的手动编辑、文件夹归属和显示顺序。
+  const keys = Object.keys(patch) as (keyof WorldBookEntry)[];
+  return {
+    ...entry,
+    ...Object.fromEntries(keys.filter((key) => entry[key] === patch[key]).map((key) => [key, before[key]])),
+  };
+}
+
 const Ctx = createContext<WorldBookCtx | null>(null);
 
 export function WorldBookProvider({ children }: { children: ReactNode }) {
-  const wb = useWorldBooks();
-  const { books, activeBook, setBooks } = wb;
+  const { setBooks, updateBookById, ...wb } = useWorldBooks();
+  const { activeBook } = wb;
   const [undoDepth, setUndoDepth] = useState(0);
-  const undoStackRef = useRef<{ bookId: string; book: WorldBook }[]>([]);
-  const { activeProfileId, apiProfiles, customPrompts, pushSnapshot } = useWorkspace();
+  const undoStackRef = useRef<AiUndo[]>([]);
+  const { activeProfileId, apiProfiles, customPrompts, pushSnapshot, removeLinksFor } = useWorkspace();
 
-  const pushUndo = useCallback(() => {
-    if (!activeBook) return;
-    undoStackRef.current.push({
-      bookId: activeBook.id,
-      book: { ...activeBook, entries: [...activeBook.entries] },
-    });
+  const pushUndo = useCallback((undo: AiUndo) => {
+    undoStackRef.current.push(undo);
     if (undoStackRef.current.length > 20) undoStackRef.current.shift();
     setUndoDepth(undoStackRef.current.length);
-  }, [activeBook]);
+  }, []);
 
-  const undoLastAi = useCallback(() => {
+  const undoLastAi = () => {
     const item = undoStackRef.current.pop();
-    if (!item || !books) return;
+    if (!item) return;
     setUndoDepth(undoStackRef.current.length);
-    setBooks(books.map((b) => (b.id === item.bookId ? item.book : b)));
-  }, [books, setBooks]);
+    updateBookById(item.bookId, (book) => ({
+      ...book,
+      entries: "added" in item
+        ? book.entries.filter((entry) => !item.added.has(entry.id))
+        : book.entries.map((entry) => {
+          const change = item.changes.get(entry.id);
+          return change ? undoEntryChange(entry, change) : entry;
+        }),
+    }));
+  };
 
   const controller: ChatPanelController = useMemo(
     () => ({
@@ -97,10 +101,7 @@ export function WorldBookProvider({ children }: { children: ReactNode }) {
           };
 
         if (mode === "generate") {
-          const added: WorldBookEntry[] = entries.map((raw) => {
-            const { patch } = entryPatchFromAi(raw);
-            return { ...newEntry(), ...patch, id: genId(), extra: {} };
-          });
+          const added = entries.map((raw) => ({ ...newEntry(), ...entryPatchFromAi(raw).patch }));
           pushSnapshot(
             "worldbook",
             activeBook.id,
@@ -108,110 +109,96 @@ export function WorldBookProvider({ children }: { children: ReactNode }) {
             { targetId: activeBook.id, book: activeBook },
             "auto",
           );
-          pushUndo();
-          setBooks(
-            (books ?? []).map((b) =>
-              b.id === activeBook.id
-                ? { ...b, entries: [...b.entries, ...added] }
-                : b,
-            ),
-          );
+          pushUndo({ bookId: activeBook.id, added: new Set(added.map((entry) => entry.id)) });
+          updateBookById(activeBook.id, (book) => ({ ...book, entries: [...book.entries, ...added] }));
           return { ok: true, message: `✓ 已生成并追加 ${added.length} 个条目` };
         }
 
-        let updated = 0;
         const missing: string[] = [];
-        const next = activeBook.entries.map((e) => ({ ...e }));
+        const byId = new Map(activeBook.entries.map((entry) => [entry.id, entry]));
+        const changes = new Map<string, EntryChange>();
         for (const raw of entries) {
-          const id = typeof raw.id === "string" ? raw.id : undefined;
-          const target = id ? next.find((e) => e.id === id) : undefined;
-          if (!target) {
-            missing.push(String(id ?? "?"));
+          const id = typeof raw.id === "string" ? raw.id : "";
+          const before = byId.get(id);
+          if (!before) {
+            missing.push(id || "?");
             continue;
           }
           const { patch } = entryPatchFromAi(raw);
           if (Object.keys(patch).length > 0) {
-            Object.assign(target, patch);
-            updated++;
+            changes.set(id, { before, patch: { ...changes.get(id)?.patch, ...patch } });
           }
         }
-        if (updated === 0)
+        if (changes.size === 0)
           return {
             ok: false,
             message: `没有匹配到可修改的条目${missing.length ? `（未找到 id：${missing.join("、")}）` : ""}`,
           };
-        pushUndo();
-        setBooks(
-          (books ?? []).map((b) =>
-            b.id === activeBook.id ? { ...b, entries: next } : b,
-          ),
-        );
-        return { ok: true, message: `✓ 已更新 ${updated} 个条目${missing.length ? `（未找到 id：${missing.join("、")}）` : ""}` };
+        pushUndo({ bookId: activeBook.id, changes });
+        updateBookById(activeBook.id, (book) => ({
+          ...book,
+          entries: book.entries.map((entry) => {
+            const change = changes.get(entry.id);
+            return change ? { ...entry, ...change.patch } : entry;
+          }),
+        }));
+        return { ok: true, message: `✓ 已更新 ${changes.size} 个条目${missing.length ? `（未找到 id：${missing.join("、")}）` : ""}` };
       },
     }),
-    [activeBook, books, pushUndo, setBooks, customPrompts],
+    [activeBook, customPrompts, pushSnapshot, pushUndo, updateBookById],
   );
 
-  const modifyEntryContent = useCallback(
-    async (entryId: string, instruction: string): Promise<ApplyResult> => {
-      if (!activeBook) return { ok: false, message: "没有当前世界书。" };
-      const entry = activeBook.entries.find((e) => e.id === entryId);
-      if (!entry) return { ok: false, message: "条目不存在。" };
-      const sel = activeProfileId("worldbook") ?? "";
-      const [pid, model] = sel.split("::");
-      const profile = apiProfiles.find((p) => p.id === pid);
-      if (!profile || !model) return { ok: false, message: "请先在左侧选择模型。" };
+  const modifyEntryContent = async (entryId: string, instruction: string): Promise<ApplyResult> => {
+    if (!activeBook) return { ok: false, message: "没有当前世界书。" };
+    const entry = activeBook.entries.find((e) => e.id === entryId);
+    if (!entry) return { ok: false, message: "条目不存在。" };
+    const sel = activeProfileId("worldbook") ?? "";
+    const [pid, model] = sel.split("::");
+    const profile = apiProfiles.find((p) => p.id === pid);
+    if (!profile || !model) return { ok: false, message: "请先在左侧选择模型。" };
 
-      const { system, user } = worldbookEntryModifyPrompt(activeBook, entry, instruction);
-      try {
-        const rawRes = await chatStream({
-          profile,
-          model,
-          system,
-          messages: [{ role: "user", content: user }],
-          onDelta: () => {},
-        });
-        const obj = tryParseJsonObject(rawRes.text);
-        if (!obj || typeof (obj as Record<string, unknown>).content !== "string")
-          return { ok: false, message: "AI 返回的数据格式不正确，未修改。" };
-        pushUndo();
-        wb.updateEntry(entryId, {
-          content: (obj as { content: string }).content,
-        });
-        return { ok: true, message: "✓ 已更新条目内容" };
-      } catch (e) {
-        return { ok: false, message: e instanceof Error ? e.message : String(e) };
-      }
-    },
-    [activeBook, activeProfileId, apiProfiles, pushUndo, wb],
-  );
+    const { system, user } = worldbookEntryModifyPrompt(activeBook, entry, instruction);
+    try {
+      const rawRes = await chatStream({
+        profile,
+        model,
+        system,
+        messages: [{ role: "user", content: user }],
+        onDelta: () => {},
+      });
+      const obj = tryParseJsonObject(rawRes.text);
+      if (!obj || typeof (obj as Record<string, unknown>).content !== "string")
+        return { ok: false, message: "AI 返回的数据格式不正确，未修改。" };
+      const patch = { content: (obj as { content: string }).content };
+      pushUndo({ bookId: activeBook.id, changes: new Map([[entryId, { before: entry, patch }]]) });
+      wb.updateEntry(entryId, patch);
+      return { ok: true, message: "✓ 已更新条目内容" };
+    } catch (e) {
+      return { ok: false, message: e instanceof Error ? e.message : String(e) };
+    }
+  };
 
   const value: WorldBookCtx = {
-    books,
-    activeBook,
-    activeId: wb.activeId,
-    savedAt: wb.savedAt,
-    selectBook: wb.selectBook,
-    addBook: wb.addBook,
-    removeActiveBook: wb.removeActiveBook,
-    updateBook: wb.updateBook,
-    updateEntry: wb.updateEntry,
-    addEntry: wb.addEntry,
-    duplicateEntry: wb.duplicateEntry,
-    removeEntry: wb.removeEntry,
-    removeEntries: wb.removeEntries,
-    duplicateEntries: wb.duplicateEntries,
-    importFromText: wb.importToActive,
+    ...wb,
     controller,
     modifyEntryContent,
     undoDepth,
     undoLastAi,
+    removeActiveBook: () => {
+      if (!activeBook) return;
+      wb.removeActiveBook();
+      removeLinksFor({ kind: "worldbook", id: activeBook.id });
+    },
     restoreSnapshot: (data: unknown) => {
-      const d = data as { targetId?: string; book?: WorldBook };
-      const targetId = d?.targetId ?? "";
-      const snap = d?.book;
-      if (!targetId || !snap || !books) return;
-      setBooks(books.map((b) => (b.id === targetId ? { ...snap } : b)));
+      const snapshot = data as { targetId?: string; book?: unknown };
+      const targetId = snapshot?.targetId;
+      if (!targetId || !snapshot.book) return;
+      const restored = { ...normalizeWorldBook(snapshot.book), id: targetId };
+      setBooks((books) => {
+        if (!books) return books;
+        if (books.some((b) => b.id === targetId)) return books.map((b) => b.id === targetId ? restored : b);
+        return [...books, restored];
+      });
     },
   };
 

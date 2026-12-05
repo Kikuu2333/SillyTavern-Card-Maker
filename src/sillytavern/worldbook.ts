@@ -41,8 +41,6 @@ const KNOWN_ENTRY_FIELDS = new Set([
   "key",
   "keys",
   "keywords",
-  "keysecondary",
-  "secondary_keys",
   "content",
   "disable",
   "enabled",
@@ -55,14 +53,13 @@ const KNOWN_ENTRY_FIELDS = new Set([
 function parseEntry(raw: unknown): WorldBookEntry {
   const o = asRecord(raw);
   const position =
-    o.position === 1 || o.position === "after" ? "after" : "before";
+    o.position === 1 || o.position === "after" ? "after" :
+      typeof o.position === "number" && Number.isFinite(o.position) && o.position !== 0 ? o.position : "before";
   // 未知字段保留
-  const extra: Record<string, unknown> = {};
-  for (const [k, v] of Object.entries(o)) {
-    if (!KNOWN_ENTRY_FIELDS.has(k)) extra[k] = v;
-  }
+  const extra = Object.fromEntries(Object.entries(o).filter(([key]) => !KNOWN_ENTRY_FIELDS.has(key)));
   return {
     id: genId(),
+    folderId: null,
     name: asStr(o.name ?? o.comment),
     keys: asStrArr(o.key ?? o.keys ?? o.keywords),
     content: asStr(o.content),
@@ -92,14 +89,14 @@ export function parseWorldBook(raw: string): WorldBook {
   } else {
     // 单个条目对象
     if ("content" in obj || "key" in obj || "keys" in obj) {
-      list = [parseEntry(obj)];
+      return { ...newWorldBook(), name: asStr(obj.name), entries: [parseEntry(obj)] };
     } else {
       throw new Error("无法识别的世界书 JSON 结构");
     }
   }
 
-  const name = asStr(obj.name);
-  return { ...newWorldBook(), name, entries: list };
+  const { name, entries: _entries, ...extra } = obj;
+  return { ...newWorldBook(), name: asStr(name), entries: list, extra };
 }
 
 /** 构建 ST 兼容的世界书导出 JSON */
@@ -110,17 +107,17 @@ export function buildWorldBookJson(wb: WorldBook): Record<string, unknown> {
       uid: i,
       name: e.name,
       key: e.keys,
-      keysecondary: e.keys.length > 1 ? e.keys.slice(1) : [null],
+      keysecondary: e.extra.keysecondary ?? e.extra.secondary_keys ?? (e.keys.length > 1 ? e.keys.slice(1) : [null]),
       comment: e.name,
       content: e.content,
       disable: !e.enabled,
       order: e.order,
       constant: e.constant,
-      position: e.position === "after" ? 1 : 0,
+      position: e.position === "after" ? 1 : e.position === "before" ? 0 : e.position,
       ...e.extra,
     };
   });
-  return { name: wb.name ?? "", entries };
+  return { ...wb.extra, name: wb.name ?? "", entries };
 }
 
 export function worldBookToJsonText(wb: WorldBook): string {

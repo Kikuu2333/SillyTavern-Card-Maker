@@ -39,6 +39,7 @@ interface WorkspaceCtx {
   /** 绑定/解绑两个对象（同类不可绑定） */
   toggleLink: (a: LinkRef, b: LinkRef) => void;
   isLinked: (a: LinkRef, b: LinkRef) => boolean;
+  removeLinksFor: (ref: LinkRef) => void;
   /** 各聊天独立思考强度 */
   effortOf: (feature: FeatureKey) => ReasoningEffort;
   setEffort: (feature: FeatureKey, effort: ReasoningEffort) => void;
@@ -330,6 +331,14 @@ export function WorkspaceProvider({ children }: { children: ReactNode }) {
     void updateWorkspace({ links: next });
   };
 
+  const removeLinksFor = (ref: LinkRef) => {
+    const matches = (end: LinkRef) => end.kind === ref.kind && end.id === ref.id;
+    const next = links.filter((link) => !matches(link.a) && !matches(link.b));
+    if (next.length === links.length) return;
+    setLinksState(next);
+    void updateWorkspace({ links: next });
+  };
+
   const updateSettings = (patch: Partial<AppSettings>) => {
     setSettings((prev) => {
       const next = { ...prev, ...patch };
@@ -391,6 +400,7 @@ export function WorkspaceProvider({ children }: { children: ReactNode }) {
         links,
         toggleLink,
         isLinked,
+        removeLinksFor,
         effortOf,
         setEffort,
         setWindowSize,

@@ -1,194 +1,181 @@
-import { useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import {
+  newEntry,
   newWorldBook,
+  type FolderId,
   type WorldBook,
   type WorldBookEntry,
 } from "../../types/worldbook";
 import { parseWorldBook } from "../../sillytavern/worldbook";
 import { loadWorkspace, updateWorkspace } from "../../storage/workspace";
 import { genId } from "../../utils/id";
+import { addFolder, deleteFolder, moveEntries, moveFolder, renameFolder, reorderFolder } from "./folders";
+import { copyWorldBook, loadWorldBooks, readWorldBookBackup } from "./worldbookData";
 
-function normalizeEntry(input: unknown): WorldBookEntry {
-  const o = (input ?? {}) as Record<string, unknown>;
-  return {
-    id: typeof o.id === "string" && o.id ? o.id : genId(),
-    name: typeof o.name === "string" ? o.name : "",
-    keys: Array.isArray(o.keys) ? (o.keys as unknown[]).map(String) : [],
-    content: typeof o.content === "string" ? o.content : "",
-    enabled: o.enabled !== false,
-    constant: o.constant === true,
-    order: typeof o.order === "number" ? o.order : 100,
-    position: o.position === "after" ? "after" : "before",
-    extra:
-      o.extra && typeof o.extra === "object" && !Array.isArray(o.extra)
-        ? (o.extra as Record<string, unknown>)
-        : {},
-  };
-}
-
-function normalize(input: unknown): WorldBook {
-  if (!input || typeof input !== "object") return newWorldBook();
-  const o = input as Record<string, unknown>;
-  const seen = new Set<string>();
-  const entries = (Array.isArray(o.entries) ? o.entries : []).map((e) => {
-    const entry = normalizeEntry(e);
-    while (seen.has(entry.id)) entry.id = genId();
-    seen.add(entry.id);
-    return entry;
+function organizationChanged(previous: WorldBook[] | null, next: WorldBook[]) {
+  if (previous?.length !== next.length) return true;
+  return next.some((book, i) => {
+    const before = previous[i];
+    if (before === book) return false;
+    return before.id !== book.id || before.folders !== book.folders ||
+      before.entries.length !== book.entries.length || book.entries.some((entry, j) => {
+        const old = before.entries[j];
+        return old.id !== entry.id || old.folderId !== entry.folderId || old.displayOrder !== entry.displayOrder;
+      });
   });
-  return {
-    id: typeof o.id === "string" && o.id ? o.id : genId(),
-    name: typeof o.name === "string" ? o.name : "",
-    entries,
-  };
 }
 
-/**
- * 多本世界书：列表 + 当前书。
- * 新建 = 追加一本空白书并切换，不覆盖已有书。
- */
 export function useWorldBooks() {
   const [books, setBooks] = useState<WorldBook[] | null>(null);
   const [activeId, setActiveId] = useState<string | null>(null);
   const [savedAt, setSavedAt] = useState<Date | null>(null);
-  const loadedRef = useRef(false);
-  const timerRef = useRef<number | undefined>(undefined);
+  const [saveError, setSaveError] = useState("");
+  const [saveAttempt, setSaveAttempt] = useState(0);
+  const queuedBooks = useRef<WorldBook[] | null>(null);
 
   useEffect(() => {
-    void (async () => {
-      const ws = await loadWorkspace();
-      let list = (ws.worldbooks as unknown[] | undefined)?.map(normalize) ?? [];
-      if (list.length === 0 && ws.worldbook) list = [normalize(ws.worldbook)];
-      let active = ws.activeWorldBookId ?? null;
-      if (!list.find((b) => b.id === active)) active = list[0]?.id ?? null;
+    void loadWorkspace().then((ws) => {
+      const list = loadWorldBooks(ws);
+      const active = list.find((book) => book.id === ws.activeWorldBookId);
       setBooks(list);
-      setActiveId(active);
-      loadedRef.current = true;
-    })();
+      setActiveId(active?.id ?? list[0]?.id ?? null);
+    });
   }, []);
 
   useEffect(() => {
-    if (!loadedRef.current || !books) return;
-    window.clearTimeout(timerRef.current);
-    timerRef.current = window.setTimeout(() => {
+    if (!books) return;
+    let current = true;
+    const save = () => {
+      queuedBooks.current = books;
+      let failed = false;
       void updateWorkspace({
         worldbooks: books,
+        worldbook: undefined,
         activeWorldBookId: activeId ?? undefined,
-      }).then(() => setSavedAt(new Date()));
-    }, 500);
-    return () => window.clearTimeout(timerRef.current);
-  }, [books, activeId]);
+      }, (error) => {
+        failed = true;
+        if (current) setSaveError(String(error));
+      }).then(() => {
+        if (!current || failed) return;
+        setSaveError("");
+        setSavedAt(new Date());
+      });
+    };
+    // 文件夹和归属变化直接排队保存；正文编辑继续使用原来的防抖间隔。
+    if (organizationChanged(queuedBooks.current, books)) {
+      save();
+      return () => { current = false; };
+    }
+    const timer = window.setTimeout(save, 500);
+    return () => {
+      current = false;
+      window.clearTimeout(timer);
+    };
+  }, [books, activeId, saveAttempt]);
 
   const activeBook = books?.find((b) => b.id === activeId) ?? books?.[0] ?? null;
 
-  const updateBook = (patch: Partial<WorldBook>) =>
-    setBooks((prev) =>
-      prev
-        ? prev.map((b) => (b.id === activeBook?.id ? { ...b, ...patch } : b))
-        : prev,
-    );
+  const updateBookById = useCallback((id: string, change: (book: WorldBook) => WorldBook) => {
+    setBooks((previous) => {
+      if (!previous) return previous;
+      const index = previous.findIndex((book) => book.id === id);
+      if (index < 0) return previous;
+      const updated = change(previous[index]);
+      if (updated === previous[index]) return previous;
+      return previous.map((book, i) => i === index ? updated : book);
+    });
+  }, []);
 
-  const setEntries = (fn: (prev: WorldBookEntry[]) => WorldBookEntry[]) =>
-    setBooks((prev) =>
-      prev
-        ? prev.map((b) =>
-            b.id === activeBook?.id ? { ...b, entries: fn(b.entries) } : b,
-          )
-        : prev,
-    );
-
-  const selectBook = (id: string) => {
-    if (id && books?.some((b) => b.id === id)) setActiveId(id);
+  const changeActive = (change: (book: WorldBook) => WorldBook) => {
+    if (activeBook) updateBookById(activeBook.id, change);
   };
 
-  const addBook = () => {
-    const book = newWorldBook();
+  const updateBook = (patch: Pick<WorldBook, "name">) =>
+    changeActive((book) => ({ ...book, ...patch }));
+
+  const setEntries = (change: (entries: WorldBookEntry[]) => WorldBookEntry[]) =>
+    changeActive((book) => ({ ...book, entries: change(book.entries) }));
+
+  const selectBook = (id: string) => {
+    if (books?.some((b) => b.id === id)) setActiveId(id);
+  };
+
+  const appendBook = (book: WorldBook) => {
     setBooks((prev) => [...(prev ?? []), book]);
     setActiveId(book.id);
     return book.id;
   };
 
   const removeActiveBook = () => {
-    if (!books) return;
-    const next = books.filter((b) => b.id !== activeBook?.id);
-    setBooks(next);
-    setActiveId(next[0]?.id ?? null);
+    if (!activeBook) return;
+    setBooks((previous) => previous?.filter((b) => b.id !== activeBook.id) ?? null);
+    setActiveId(null);
   };
 
   const updateEntry = (id: string, patch: Partial<WorldBookEntry>) =>
     setEntries((prev) => prev.map((e) => (e.id === id ? { ...e, ...patch } : e)));
 
-  const addEntry = () => {
-    const entry: WorldBookEntry = {
-      id: genId(),
-      name: "",
-      keys: [],
-      content: "",
-      enabled: true,
-      constant: false,
-      order: 100,
-      position: "before",
-      extra: {},
-    };
-    setEntries((prev) => [...prev, entry]);
+  const addEntry = (folderId: FolderId = null) => {
+    const entry = newEntry();
+    changeActive((book) => ({
+      ...book,
+      entries: [
+        ...book.entries,
+        { ...entry, folderId: book.folders.some((folder) => folder.id === folderId) ? folderId : null },
+      ],
+    }));
     return entry.id;
   };
 
-  const duplicateEntry = (id: string) =>
-    setEntries((prev) => {
-      const idx = prev.findIndex((e) => e.id === id);
-      if (idx < 0) return prev;
-      const copy = { ...prev[idx], id: genId(), name: prev[idx].name + " (副本)" };
-      return [...prev.slice(0, idx + 1), copy, ...prev.slice(idx + 1)];
-    });
-
-  const removeEntry = (id: string) =>
-    setEntries((prev) => prev.filter((e) => e.id !== id));
-
-  /** 批量：删除多个条目 */
   const removeEntries = (ids: Set<string>) =>
     setEntries((prev) => prev.filter((e) => !ids.has(e.id)));
 
-  /** 批量：复制多个条目（追加到各自身后） */
-  const duplicateEntries = (ids: Set<string>) =>
-    setEntries((prev) => {
-      const next: WorldBookEntry[] = [];
-      for (const e of prev) {
-        next.push(e);
-        if (ids.has(e.id))
-          next.push({ ...e, id: genId(), name: e.name + " (副本)" });
-      }
-      return next;
-    });
+  const duplicateEntries = (ids: Set<string>) => {
+    const copies = new Map([...ids].map((id) => [id, genId()]));
+    setEntries((prev) => prev.flatMap((entry) => {
+      const id = copies.get(entry.id);
+      return id ? [entry, { ...entry, id, name: entry.name + " (副本)" }] : [entry];
+    }));
+  };
 
   const importToActive = (text: string) => {
     const imported = parseWorldBook(text);
-    if (!books || !activeBook) {
-      setBooks([...(books ?? []), imported]);
-      setActiveId(imported.id);
-      return;
-    }
-    setBooks(
-      books.map((b) => (b.id === activeBook.id ? { ...imported, id: b.id } : b)),
-    );
+    if (!activeBook) appendBook(imported);
+    else changeActive((book) => ({ ...imported, id: book.id }));
   };
 
   return {
     books,
     activeBook,
-    activeId,
+    activeId: activeBook?.id ?? null,
     savedAt,
+    saveError,
+    retrySave: () => setSaveAttempt((attempt) => attempt + 1),
     selectBook,
-    addBook,
+    addBook: () => appendBook(newWorldBook()),
+    duplicateBook: () => activeBook && appendBook(copyWorldBook(activeBook)),
     removeActiveBook,
     updateBook,
     updateEntry,
+    updateBookById,
     addEntry,
-    duplicateEntry,
-    removeEntry,
+    duplicateEntry: (id: string) => duplicateEntries(new Set([id])),
+    removeEntry: (id: string) => removeEntries(new Set([id])),
     removeEntries,
     duplicateEntries,
-    importToActive,
+    importFromText: importToActive,
+    restoreBackup: (text: string) => appendBook(readWorldBookBackup(text)),
+    createFolder: (name: string, parentId: FolderId) => {
+      const id = genId();
+      changeActive((book) => addFolder(book, { id, name, parentId }));
+      return id;
+    },
+    renameFolder: (id: string, name: string) => changeActive((book) => renameFolder(book, id, name)),
+    moveFolder: (id: string, parentId: FolderId) => changeActive((book) => moveFolder(book, id, parentId)),
+    reorderFolder: (id: string, delta: -1 | 1) => changeActive((book) => reorderFolder(book, id, delta)),
+    moveEntries: (ids: ReadonlySet<string>, folderId: FolderId, beforeId?: string | null) =>
+      changeActive((book) => moveEntries(book, ids, folderId, beforeId)),
+    deleteFolder: (id: string, mode: "keep" | "recursive") => changeActive((book) => deleteFolder(book, id, mode)),
     setBooks,
   };
 }
