@@ -1,3 +1,4 @@
+import { toRequestMessages } from "./messageContent";
 import { useEffect, useRef, useState } from "react";
 import { loadWorkspace, updateWorkspace, type ChatSession } from "../../storage/workspace";
 import { chatStream, type ChatTurn } from "../../ai/chat";
@@ -50,18 +51,6 @@ export interface SendOptions {
   effort?: ReasoningEffort;
 }
 
-/** 显示消息 → API 请求消息：附件气泡替换为注入内容的文本 */
-function toReq(messages: ChatMessage[]): ChatTurn[] {
-  return messages.map((m) =>
-    m.type === "file"
-      ? {
-          role: "user" as const,
-          content: `【附件 ${m.content}】\n${m.contentData ?? ""}`,
-        }
-      : { role: m.role, content: m.content },
-  );
-}
-
 /**
  * 各功能独立的会话化聊天：多会话（标题侧栏）、流式正文+思考、
  * 停止、重新生成、编辑重发、清空、持久化。
@@ -70,6 +59,7 @@ export function useChat(feature: FeatureKey) {
   const { customPrompts } = useWorkspace();
   const [sessions, setSessions] = useState<ChatSession[] | null>(null);
   const [activeId, setActiveId] = useState<string | null>(null);
+  const [saveError, setSaveError] = useState("");
   const [streaming, setStreaming] = useState(false);
   const abortRef = useRef<AbortController | null>(null);
   const loadedRef = useRef(false);
@@ -116,9 +106,13 @@ export function useChat(feature: FeatureKey) {
     timerRef.current = window.setTimeout(() => {
       void loadWorkspace().then((ws) => {
         const all = ws.chatSessions ?? {};
+        let failed = false;
         void updateWorkspace({
           chatSessions: { ...all, [feature]: { sessions, activeId: activeId ?? undefined } },
-        });
+        }, (error) => {
+          failed = true;
+          setSaveError(`保存聊天记录失败（请检查可用存储空间）：${String(error)}`);
+        }).then(() => { if (!failed) setSaveError(""); });
       });
     }, 500);
     return () => window.clearTimeout(timerRef.current);
@@ -128,49 +122,10 @@ export function useChat(feature: FeatureKey) {
     sessions?.find((s) => s.id === activeId) ?? sessions?.[0] ?? null;
   const messages = (activeSession?.messages ?? []) as ChatMessage[];
 
-  const patchActive = (fn: (s: ChatSession) => ChatSession) =>
+  const patchSession = (id: string | undefined, fn: (s: ChatSession) => ChatSession) =>
     setSessions((prev) => {
       if (!prev) return prev;
-      const id = activeSession?.id;
       return prev.map((s) => (s.id === id ? fn(s) : s));
-    });
-
-  const appendDelta = (delta: string) =>
-    patchActive((s) => {
-      const msgs = s.messages as ChatMessage[];
-      if (!msgs.length || msgs[msgs.length - 1].role !== "assistant") return s;
-      const last = msgs[msgs.length - 1];
-      return {
-        ...s,
-        messages: [...msgs.slice(0, -1), { ...last, content: last.content + delta }],
-      };
-    });
-
-  const appendReasoning = (delta: string) =>
-    patchActive((s) => {
-      const msgs = s.messages as ChatMessage[];
-      if (!msgs.length || msgs[msgs.length - 1].role !== "assistant") return s;
-      const last = msgs[msgs.length - 1];
-      return {
-        ...s,
-        messages: [
-          ...msgs.slice(0, -1),
-          { ...last, reasoning: (last.reasoning ?? "") + delta },
-        ],
-      };
-    });
-
-  const replaceLast = (result: FinalizeResult) =>
-    patchActive((s) => {
-      const msgs = s.messages as ChatMessage[];
-      if (!msgs.length || msgs[msgs.length - 1].role !== "assistant") return s;
-      return {
-        ...s,
-        messages: [
-          ...msgs.slice(0, -1),
-          { role: "assistant", content: result.message, error: result.error },
-        ],
-      };
     });
 
   const run = async (
@@ -197,6 +152,46 @@ export function useChat(feature: FeatureKey) {
       setActiveId(s.id);
       sessionId = s.id;
     }
+    const patchActive = (fn: (s: ChatSession) => ChatSession) => patchSession(sessionId, fn);
+
+    const appendDelta = (delta: string) =>
+      patchActive((s) => {
+        const msgs = s.messages as ChatMessage[];
+        if (!msgs.length || msgs[msgs.length - 1].role !== "assistant") return s;
+        const last = msgs[msgs.length - 1];
+        return {
+          ...s,
+          messages: [...msgs.slice(0, -1), { ...last, content: last.content + delta }],
+        };
+      });
+
+    const appendReasoning = (delta: string) =>
+      patchActive((s) => {
+        const msgs = s.messages as ChatMessage[];
+        if (!msgs.length || msgs[msgs.length - 1].role !== "assistant") return s;
+        const last = msgs[msgs.length - 1];
+        return {
+          ...s,
+          messages: [
+            ...msgs.slice(0, -1),
+            { ...last, reasoning: (last.reasoning ?? "") + delta },
+          ],
+        };
+      });
+
+    const replaceLast = (result: FinalizeResult) =>
+      patchActive((s) => {
+        const msgs = s.messages as ChatMessage[];
+        if (!msgs.length || msgs[msgs.length - 1].role !== "assistant") return s;
+        return {
+          ...s,
+          messages: [
+            ...msgs.slice(0, -1),
+            { role: "assistant", content: result.message, error: result.error },
+          ],
+        };
+      });
+
     // 确保每条消息有唯一 id（导航映射）
     const withIds = displayHistory.map((m) => (m.id ? m : { ...m, id: genId() }));
     patchActive((s) => ({
@@ -208,7 +203,6 @@ export function useChat(feature: FeatureKey) {
     abortRef.current = controller;
 
     // 附件气泡在请求时替换为注入内容的文本（显示历史保留原样）
-    const reqMessages: ChatTurn[] = toReq(withIds);
 
     // 计时：思考 = 首个 reasoning 到首个正文；首字 = 请求到首个正文；总 = 整次请求
     const startedAt = performance.now();
@@ -221,7 +215,7 @@ export function useChat(feature: FeatureKey) {
         profile,
         model,
         system: opts?.system ?? getBasePrompt(customPrompts, feature),
-        messages: reqMessages,
+        messages: toRequestMessages(withIds),
         signal: controller.signal,
         effort: opts?.effort,
         onDelta: (d) => {
@@ -358,7 +352,7 @@ export function useChat(feature: FeatureKey) {
 
   const clear = () => {
     if (messages.length && !window.confirm("确定清空当前对话吗？")) return;
-    patchActive((s) => ({ ...s, messages: [] }));
+    patchSession(activeSession?.id, (s) => ({ ...s, messages: [] }));
   };
 
   const newSession = () => {
@@ -384,6 +378,7 @@ export function useChat(feature: FeatureKey) {
 
   return {
     sessions,
+    saveError,
     activeSessionId: activeSession?.id ?? null,
     messages,
     streaming,

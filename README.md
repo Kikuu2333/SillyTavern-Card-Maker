@@ -83,3 +83,15 @@ Tauri 2 · React 19 · TypeScript · Vite · Tailwind CSS v4
 ---
 
 > 本项目为个人学习交流用途，与 SillyTavern 官方无关。SillyTavern 是开源的 LLM 前端，详见 [SillyTavern](https://github.com/SillyTavern/SillyTavern)。
+
+### Windows 在线打包
+
+仓库合并构建工作流后，在 **Actions → Windows NSIS build → Run workflow** 选择分支并运行。构建成功后，在对应运行的 **Artifacts** 下载 `SillyTavern-Card-Maker-Windows-x64`，解压并运行 `*-setup.exe`。针对 `main` 的 PR 也会运行此工作流。安装包没有代码签名。
+
+本地使用 Windows x64、Visual Studio C++ Build Tools（含 Windows SDK）、WebView2、Node.js 24、pnpm 11.25.0 和 Rust MSVC 工具链。运行 `pnpm install --frozen-lockfile` 与 `pnpm tauri build --bundles nsis -- --locked`，安装包位于 `src-tauri/target/release/bundle/nsis/`。
+
+### 工作区参考文件
+
+在聊天框的「＋ → 工作区」选择目录。每个功能页可以分别配置文件数和子目录深度。默认 60 个、深度 2；深度 0 只扫描根目录，留空表示不限。工作区列表显示相对路径，只有勾选的文件会送给模型。修改磁盘文件后点击「刷新」重新读取。
+
+升级沿用 `com.cardmaker.dev` 的应用数据目录和 `workspace.json`，无需清空设置。旧版仅记录文件名的选择，在完整扫描且名称唯一时恢复。如果提示待确认，请按相对路径勾选所需文件，再清除旧记录。

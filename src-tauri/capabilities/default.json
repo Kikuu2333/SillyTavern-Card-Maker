@@ -12,6 +12,7 @@
       "identifier": "http:default",
       "allow": [{ "url": "https://**" }, { "url": "http://**" }]
     },
+    "fs:allow-read-dir",
     "fs:allow-read-text-file",
     "fs:allow-write-text-file",
     "fs:allow-write-file",

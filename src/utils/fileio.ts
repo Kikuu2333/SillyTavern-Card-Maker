@@ -28,18 +28,19 @@ export async function importTextFile(
   }
 
   // 浏览器回退
-  return new Promise((resolve) => {
+  return new Promise((resolve, reject) => {
     const input = document.createElement("input");
     input.type = "file";
     if (extensions.length > 0)
       input.accept = extensions.map((e) => "." + e).join(",");
+    input.oncancel = () => resolve(null);
     input.onchange = () => {
       const file = input.files?.[0];
       if (!file) return resolve(null);
       const reader = new FileReader();
       reader.onload = () =>
         resolve({ name: file.name, text: String(reader.result ?? "") });
-      reader.onerror = () => resolve(null);
+      reader.onerror = () => reject(reader.error ?? new Error(`无法读取「${file.name}」`));
       reader.readAsText(file, "utf-8");
     };
     input.click();
@@ -102,7 +103,7 @@ export async function importTextSources(): Promise<
     try {
       const entries = await readDir(picked);
       const files = entries
-        .filter((e) => !e.isDirectory)
+        .filter((e) => e.isFile && !e.isSymlink)
         .map((e) => e.name)
         .filter((n) => TEXT_EXTS.includes(n.split(".").pop()?.toLowerCase() ?? ""))
         .slice(0, 10);
