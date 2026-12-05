@@ -13,8 +13,11 @@ export function prepareCharacterExport(
   books: readonly WorldBook[],
   mode: EmbeddedBookMode,
   format: CharacterExportFormat,
+  editable?: WorldBook,
 ) {
-  const { book, warnings, ...counts } = packageCharacterBook(card.extra.character_book, books, mode);
+  const source = [editable, ...books].find((candidate) =>
+    candidate && candidate.id === card.embeddedWorldBookId && candidate.embeddedFromCardId === card.id);
+  const { book, warnings, ...counts } = packageCharacterBook(card.extra.character_book, books, mode, source);
   const selectedBook = { value: book };
   const losses = characterV2LossFields(card);
   if (format.version !== "v3" && losses.length) warnings.push(

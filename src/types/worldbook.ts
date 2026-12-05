@@ -20,6 +20,8 @@ export interface WorldBookEntry {
   /** 导入文件的条目标识和独立备注。编辑器仍用自己的稳定 ID。 */
   sourceId?: number | string;
   sourceComment?: string;
+  /** 原卡内嵌条目的位置，供重新封装时保留客户端专有字段。 */
+  embeddedEntryIndex?: number;
   folderId: FolderId;
   /** 同目录内的编辑器显示顺序。未指定时沿用底层条目顺序，排在显式排序的条目之后。 */
   displayOrder?: number;
@@ -38,6 +40,7 @@ export interface WorldBookEntry {
 
 export interface WorldBook {
   id: string;
+  embeddedFromCardId?: string;
   name: string;
   /** 同级文件夹以数组中的相对顺序显示。 */
   folders: WorldBookFolder[];

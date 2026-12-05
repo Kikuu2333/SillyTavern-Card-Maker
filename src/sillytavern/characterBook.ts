@@ -6,7 +6,7 @@ import { parseWorldBook, worldInfoOptions } from "./worldbook";
 type Fields = Record<string, unknown>;
 type Book = Fields & { entries: Fields[]; extensions: Fields };
 
-export type EmbeddedBookMode = "keep" | "merge" | "replace";
+export type EmbeddedBookMode = "edited" | "keep" | "merge" | "replace";
 
 const META = "stcm/character_book";
 const SETTINGS = ["scan_depth", "token_budget", "recursive_scanning"] as const;
@@ -70,7 +70,7 @@ function positionOf(e: WorldBookEntry): number {
   return e.position === "after" ? 1 : e.position === "before" ? 0 : e.position;
 }
 
-function convertEntry(entry: WorldBookEntry): Fields {
+function convertEntry(entry: WorldBookEntry, original: Fields = {}): Fields {
   const options = worldInfoOptions(entry.extra);
   const rawExtensions = asRecord(entry.extra.extensions);
   const extensions = { ...rawExtensions };
@@ -107,7 +107,7 @@ function convertEntry(entry: WorldBookEntry): Fields {
   set("position", position);
   const standard = ["priority", "use_regex", "useRegex", "id", "extensions"];
   const unknown = Object.fromEntries(Object.entries(entry.extra)
-    .filter(([key]) => !hasOwn(ENTRY_OPTIONS, key) && !standard.includes(key)));
+    .filter(([key, value]) => !hasOwn(ENTRY_OPTIONS, key) && !standard.includes(key) && !equalValue(original[key], value)));
   // Preserve nonstandard source options and overridden extension values as source data.
   if (Object.keys(unknown).length) metadata.world_info_fields = unknown;
   if (Object.keys(normalized).length) metadata.normalized_fields = normalized;
@@ -116,6 +116,7 @@ function convertEntry(entry: WorldBookEntry): Fields {
   const originalId = entry.sourceId ?? entry.extra.id;
 
   return {
+    ...original,
     ...(originalId !== undefined ? { id: originalId } : {}),
     name: entry.name,
     comment: entry.sourceComment ?? entry.name,
@@ -134,16 +135,23 @@ function convertEntry(entry: WorldBookEntry): Fields {
   };
 }
 
-function convertWorldBook(book: WorldBook): Book {
+function convertWorldBook(book: WorldBook, source?: Book): Book {
   const { extensions: original, ...extra } = asRecord(book.extra);
   const fields = Object.fromEntries(BOOK_FIELDS.filter((key) => key !== "name" && typeof extra[key] === CONFIG_TYPES[key])
     .map((key) => [key, extra[key]]));
-  const unknown = Object.fromEntries(Object.entries(extra).filter(([key]) => !hasOwn(fields, key)));
+  const unknown = Object.fromEntries(Object.entries(extra)
+    .filter(([key, value]) => !hasOwn(fields, key) && !equalValue(source?.[key], value)));
   const extensions = withMetadata(asRecord(original), {
     ...(Object.keys(unknown).length && { world_info_fields: unknown }),
     ...(original != null && original !== asRecord(original) && { original_extensions: original }),
   });
-  return { ...fields, name: book.name, extensions, entries: book.entries.map(convertEntry) };
+  return {
+    ...source,
+    ...fields,
+    name: book.name,
+    extensions,
+    entries: book.entries.map((entry) => convertEntry(entry, source?.entries[entry.embeddedEntryIndex ?? -1])),
+  };
 }
 
 export function getEmbeddedBook(value: unknown): Book | undefined {
@@ -189,21 +197,31 @@ export interface EmbeddedBookResult {
   book?: Book;
   originalCount: number;
   selectedCount: number;
+  editedCount?: number;
   warnings: string[];
 }
 
-export function packageCharacterBook(original: unknown, selected: readonly WorldBook[], mode: EmbeddedBookMode): EmbeddedBookResult {
+export function packageCharacterBook(
+  original: unknown,
+  selected: readonly WorldBook[],
+  mode: EmbeddedBookMode,
+  editable?: WorldBook,
+): EmbeddedBookResult {
   const existing = getEmbeddedBook(original);
-  const unique = [...new Map(selected.map((book) => [book.id, book])).values()];
+  const unique = [...new Map(selected.map((book) => [book.id, book])).values()]
+    .filter(({ id }) => mode === "replace" || id !== editable?.id);
   const result: EmbeddedBookResult = {
     originalCount: existing?.entries.length ?? 0,
     selectedCount: unique.reduce((sum, book) => sum + book.entries.length, 0),
+    editedCount: editable?.entries.length,
     warnings: [],
   };
   if (original != null && !existing) result.warnings.push("原内嵌世界书缺少可用的条目列表，无法写入角色卡。原数据仍保存在工作区。");
   const sources: Book[] = [];
-  if (existing && mode !== "replace") sources.push({ ...existing, entries: existing.entries.map(normalizeEmbeddedEntry) });
-  if (!existing || mode !== "keep") sources.push(...unique.map(convertWorldBook));
+  if (mode === "edited" && editable) sources.push(convertWorldBook(editable, existing));
+  else if (existing && mode !== "replace") sources.push({ ...existing, entries: existing.entries.map(normalizeEmbeddedEntry) });
+  if (!existing || mode !== "keep") sources.push(...unique.map((book) =>
+    convertWorldBook(book, book.id === editable?.id ? existing : undefined)));
   if (existing && mode === "replace" && !unique.length) throw new Error("替换原内嵌世界书前，请选择至少一本世界书。");
   if (!sources.length) return result;
 
@@ -310,7 +328,7 @@ export function extractCharacterBook(value: unknown, fallbackName: string): Worl
       content: entry.content,
       disable: entry.enabled === false,
       constant: entry.constant,
-      selective: entry.selective,
+      selective: entry.selective === true,
       order: entry.insertion_order,
       position: extensions.position ?? (entry.position === "before_char" ? 0 : 1),
       ...(entry.priority !== undefined && { priority: entry.priority }),
@@ -319,5 +337,9 @@ export function extractCharacterBook(value: unknown, fallbackName: string): Worl
       extensions,
     };
   });
-  return parseWorldBook(JSON.stringify({ ...book, name: book.name || fallbackName, entries }));
+  const editable = parseWorldBook(JSON.stringify({ ...book, name: book.name || fallbackName, entries }));
+  return {
+    ...editable,
+    entries: editable.entries.map((entry, embeddedEntryIndex) => ({ ...entry, embeddedEntryIndex })),
+  };
 }

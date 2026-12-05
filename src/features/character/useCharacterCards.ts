@@ -17,6 +17,7 @@ function normalize(input: unknown): CharacterCard {
     ...base,
     ...obj,
     id: typeof obj.id === "string" && obj.id ? obj.id : genId(),
+    embeddedWorldBookId: typeof obj.embeddedWorldBookId === "string" ? obj.embeddedWorldBookId : undefined,
     tags: Array.isArray(obj.tags) ? (obj.tags as unknown[]).map(String) : [],
     alternate_greetings: Array.isArray(obj.alternate_greetings)
       ? (obj.alternate_greetings as unknown[]).map(String)
@@ -111,7 +112,7 @@ export function useCharacterCards() {
     if (!cards) return;
     const idx = cards.findIndex((c) => c.id === id);
     if (idx < 0) return;
-    const copy = { ...cards[idx], id: genId(), name: cards[idx].name + " (副本)" };
+    const copy = { ...cards[idx], id: genId(), embeddedWorldBookId: undefined, name: cards[idx].name + " (副本)" };
     setCards([...cards.slice(0, idx + 1), copy, ...cards.slice(idx + 1)]);
   };
 
@@ -120,15 +121,14 @@ export function useCharacterCards() {
     if (id && cards?.some((c) => c.id === id)) setActiveId(id);
   };
 
-  const importToActive = (imported: CharacterCard) => {
-    // 无当前卡时追加为新卡，而不是替换整表
-    if (!cards || !activeCard) {
-      setCards((previous) => [...(previous ?? []), imported]);
-      setActiveId(imported.id);
-      return;
-    }
-    // 保持当前卡 id 不变（聊天与关联不丢失），内容整体替换
-    setCards((previous) => previous?.map((c) => (c.id === activeCard.id ? { ...imported, id: c.id } : c)) ?? previous);
+  const saveCard = (card: CharacterCard) => {
+    const list = cards ?? [];
+    const next = list.some(({ id }) => id === card.id)
+      ? list.map((item) => item.id === card.id ? card : item)
+      : [...list, card];
+    setCards(next);
+    setActiveId(card.id);
+    return next;
   };
 
   const status: CharacterStatus =
@@ -148,6 +148,6 @@ export function useCharacterCards() {
     addCard,
     removeActive,
     duplicateCard,
-    importToActive,
+    saveCard,
   };
 }

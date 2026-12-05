@@ -6,7 +6,7 @@ import {
   useState,
   type ReactNode,
 } from "react";
-import { loadWorkspace, updateWorkspace, WINDOW_SIZES, type AppSettings, type FontConfig, type Link, type LinkRef, type Skill, type SnapshotEntry, type ThemeId, type WindowSizeId, type WorkspaceConfig } from "./workspace";
+import { loadWorkspace, updateWorkspace, WINDOW_SIZES, type AppSettings, type FontConfig, type Link, type LinkRef, type Skill, type SnapshotEntry, type ThemeId, type WindowSizeId, type Workspace, type WorkspaceConfig } from "./workspace";
 import { isTauri } from "../utils/fileio";
 import { normalizeApiProfiles, type ApiProfile, type FeatureKey, type ReasoningEffort } from "../ai/types";
 import type { PrecisionReferences } from "../ai/authoringContext";
@@ -37,6 +37,7 @@ interface WorkspaceCtx {
   activeSkillIds: (feature: FeatureKey) => string[];
   toggleSkill: (feature: FeatureKey, skillId: string) => void;
   links: Link[];
+  saveLinks: (links: Link[], patch?: Partial<Workspace>, onError?: (error: unknown) => void) => Promise<void>;
   precisionReferences: Record<string, PrecisionReferences>;
   setPrecisionReferences: (bookId: string, value: PrecisionReferences) => void;
   /** 绑定/解绑两个对象（同类不可绑定） */
@@ -329,6 +330,11 @@ export function WorkspaceProvider({ children }: { children: ReactNode }) {
     });
   };
 
+  const saveLinks = (next: Link[], patch: Partial<Workspace> = {}, onError?: (error: unknown) => void) => {
+    setLinksState(next);
+    return updateWorkspace({ ...patch, links: next }, onError);
+  };
+
   const toggleLink = (a: LinkRef, b: LinkRef) => {
     if (a.kind === b.kind) return;
     const next = isLinked(a, b)
@@ -340,16 +346,14 @@ export function WorkspaceProvider({ children }: { children: ReactNode }) {
             ),
         )
       : [...links, { a, b }];
-    setLinksState(next);
-    void updateWorkspace({ links: next });
+    void saveLinks(next);
   };
 
   const removeLinksFor = (ref: LinkRef) => {
     const matches = (end: LinkRef) => end.kind === ref.kind && end.id === ref.id;
     const next = links.filter((link) => !matches(link.a) && !matches(link.b));
     if (next.length === links.length) return;
-    setLinksState(next);
-    void updateWorkspace({ links: next });
+    void saveLinks(next);
   };
 
   const updateSettings = (patch: Partial<AppSettings>) => {
@@ -410,6 +414,7 @@ export function WorkspaceProvider({ children }: { children: ReactNode }) {
         activeSkillIds,
         toggleSkill,
         links,
+        saveLinks,
         precisionReferences,
         setPrecisionReferences,
         toggleLink,

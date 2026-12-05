@@ -44,7 +44,7 @@ interface CharacterCtx {
   addCard(): CharacterCard;
   removeActive(): void;
   duplicateCard(id: string): void;
-  importToActive(card: CharacterCard): void;
+  saveCard(card: CharacterCard): CharacterCard[];
   controller: ChatPanelController;
   modifyField(field: string, instruction: string): Promise<ApplyResult>;
   undoDepth: number;
@@ -86,7 +86,7 @@ function parsePatch(obj: Record<string, unknown>): {
 }
 
 export function CharacterProvider({ children }: { children: ReactNode }) {
-  const { cards, activeCard, activeId, savedAt, selectCard, updateActive, setCards, addCard, removeActive, duplicateCard, importToActive } =
+  const { cards, activeCard, activeId, savedAt, selectCard, updateActive, setCards, addCard, removeActive, duplicateCard, saveCard } =
     useCharacterCards();
   const [undoDepth, setUndoDepth] = useState(0);
   const undoStackRef = useRef<{ cardId: string; card: CharacterCard }[]>([]);
@@ -103,7 +103,9 @@ export function CharacterProvider({ children }: { children: ReactNode }) {
     const item = undoStackRef.current.pop();
     if (!item || !cards) return;
     setUndoDepth(undoStackRef.current.length);
-    setCards(cards.map((c) => (c.id === item.cardId ? item.card : c)));
+    setCards(cards.map((c) => (c.id === item.cardId
+      ? { ...item.card, embeddedWorldBookId: c.embeddedWorldBookId }
+      : c)));
   }, [cards, setCards]);
 
   // 用户手改立即从「已生成」降为「已修改」
@@ -249,7 +251,15 @@ export function CharacterProvider({ children }: { children: ReactNode }) {
     addCard,
     removeActive,
     duplicateCard,
-    importToActive,
+    saveCard: (card) => {
+      const previous = cards?.find(({ id }) => id === card.id);
+      if (previous && card.extra !== previous.extra) {
+        undoStackRef.current = undoStackRef.current.filter(({ cardId }) => cardId !== card.id);
+        setUndoDepth(undoStackRef.current.length);
+      }
+      setLastGenerate(null);
+      return saveCard(card);
+    },
     controller,
     modifyField,
     undoDepth,

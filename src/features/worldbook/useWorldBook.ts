@@ -100,9 +100,9 @@ export function useWorldBooks() {
     if (books?.some((b) => b.id === id)) setActiveId(id);
   };
 
-  const appendBook = (book: WorldBook) => {
+  const appendBook = (book: WorldBook, activate = true) => {
     setBooks((prev) => [...(prev ?? []), book]);
-    setActiveId(book.id);
+    if (activate) setActiveId(book.id);
     return book.id;
   };
 
@@ -141,7 +141,7 @@ export function useWorldBooks() {
   const importToActive = (text: string) => {
     const imported = parseWorldBook(text);
     if (!activeBook) appendBook(imported);
-    else changeActive((book) => ({ ...imported, id: book.id }));
+    else changeActive((book) => ({ ...imported, id: book.id, embeddedFromCardId: book.embeddedFromCardId }));
   };
 
   return {

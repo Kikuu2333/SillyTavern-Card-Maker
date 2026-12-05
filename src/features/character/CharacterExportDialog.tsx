@@ -4,23 +4,22 @@ import type { WorldBook } from "../../types/worldbook";
 import { asRecord } from "../../utils/json";
 import { exportBinaryFile, exportTextFile, pickLocalFile } from "../../utils/fileio";
 import { convertCoverToPng, coverImageType, drawTextCover, isAnimatedWebp } from "../../utils/pngcard";
-import { extractCharacterBook, getEmbeddedBook, type EmbeddedBookMode } from "../../sillytavern/characterBook";
 import { prepareCharacterExport, renderCharacterPng, type CharacterExportFormat } from "../../sillytavern/characterExport";
 import { loadImportedCover } from "./coverStorage";
+import { BookPackagingOptions } from "./BookPackagingOptions";
+import { defaultBookPackaging, findEditableCharacterBook } from "./embeddedWorldBook";
 
 type Cover = { png: Uint8Array; name: string; original: boolean; animatedWebp?: boolean };
 
-export function CharacterExportDialog({ card, books, isLinked, onExtract, onClose }: {
+export function CharacterExportDialog({ card, books, linkedIds, onClose }: {
   card: CharacterCard;
   books: WorldBook[];
-  isLinked: (bookId: string) => boolean;
-  onExtract: (book: WorldBook) => void;
+  linkedIds: ReadonlySet<string>;
   onClose: () => void;
 }) {
   const [format, setFormat] = useState<CharacterExportFormat>({ container: "json", version: "v2" });
-  const [mode, setMode] = useState<EmbeddedBookMode>("keep");
-  const [query, setQuery] = useState("");
-  const [selection, setSelection] = useState<Set<string>>(new Set());
+  const editable = findEditableCharacterBook(card, books);
+  const [packaging, setPackaging] = useState(() => defaultBookPackaging(card, books));
   const [coverMode, setCoverMode] = useState<"original" | "custom" | "auto">(card.coverId ? "original" : "auto");
   const [original, setOriginal] = useState<Cover>();
   const [originalError, setOriginalError] = useState("");
@@ -28,26 +27,13 @@ export function CharacterExportDialog({ card, books, isLinked, onExtract, onClos
   const [preview, setPreview] = useState("");
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
-  const [extracted, setExtracted] = useState(false);
-  const originalBook = getEmbeddedBook(card.extra.character_book);
   const cover = coverMode === "original" ? original : coverMode === "custom" ? custom : undefined;
 
-  const selected = useMemo(() => books.filter((book) => selection.has(book.id)), [books, selection]);
   const prepared = useMemo(() => {
-    if (mode === "replace" && !selected.length) return undefined;
-    return prepareCharacterExport(card, selected, mode, format);
-  }, [card, selected, mode, format]);
-  const shown = books.filter((book) => book.name.toLowerCase().includes(query.trim().toLowerCase()) ||
-    (!book.name && "未命名世界书".includes(query.trim())));
-  const linked = books.filter((book) => isLinked(book.id));
-  const selectBooks = (ids: string[]) => {
-    setSelection((previous) => new Set([...previous, ...ids]));
-    if (originalBook && mode === "keep" && ids.length) setMode("merge");
-  };
-  const toggleBook = (id: string) => {
-    if (!selection.has(id)) selectBooks([id]);
-    else setSelection((previous) => new Set([...previous].filter((item) => item !== id)));
-  };
+    const selected = books.filter((book) => packaging.ids.has(book.id));
+    if (packaging.mode === "replace" && !selected.length) return undefined;
+    return prepareCharacterExport(card, selected, packaging.mode, format, editable);
+  }, [card, books, packaging, format, editable]);
 
   useEffect(() => {
     if (format.container !== "png" || !card.coverId || original || originalError) return;
@@ -187,50 +173,12 @@ export function CharacterExportDialog({ card, books, isLinked, onExtract, onClos
               </div>
             </section>
           )}
-          {originalBook && (
-            <div className="flex flex-wrap items-end gap-2">
-              <label className="min-w-56 flex-1">
-                <span className="label">原内嵌世界书（{originalBook.entries.length} 条）</span>
-                <select className="input" value={mode} onChange={(event) => setMode(event.target.value as EmbeddedBookMode)}>
-                  <option value="keep">只保留原内嵌世界书</option>
-                  <option value="merge">合并原内嵌书和所选世界书</option>
-                  <option value="replace">用所选世界书替换</option>
-                </select>
-              </label>
-              <button className="btn" disabled={extracted || busy} onClick={() => {
-                onExtract(extractCharacterBook(card.extra.character_book, (card.name || "未命名角色") + " · 世界书"));
-                setExtracted(true);
-              }}>{extracted ? "已提取副本" : "提取可编辑副本"}</button>
-            </div>
-          )}
-          <section className="space-y-2">
-            <h3 className="text-sm font-semibold">选择要内嵌的世界书</h3>
-            <div className="flex flex-wrap items-center gap-2">
-              <input className="input min-w-32 flex-1" value={query} onChange={(event) => setQuery(event.target.value)}
-                aria-label="搜索世界书" placeholder="搜索书名" />
-              <button className="btn" disabled={!linked.length} onClick={() => selectBooks(linked.map(({ id }) => id))}>选择已联动</button>
-              <button className="btn" disabled={!shown.length} onClick={() => selectBooks(shown.map(({ id }) => id))}>
-                {query.trim() ? "全选搜索结果" : "全选"}
-              </button>
-              <button className="btn" disabled={!selection.size} onClick={() => setSelection(new Set())}>清空选择</button>
-            </div>
-            <div className="max-h-40 space-y-1 overflow-auto rounded-md border border-border p-2">
-              {shown.map((book) => (
-                <label key={book.id} className="flex cursor-pointer items-center gap-2 rounded px-2 py-1.5 text-sm hover:bg-panel-2">
-                  <input type="checkbox" checked={selection.has(book.id)} onChange={() => toggleBook(book.id)} />
-                  <span className="min-w-0 flex-1 truncate">{book.name || "未命名世界书"}</span>
-                  {isLinked(book.id) && <span className="text-xs text-accent">已联动</span>}
-                  <span className="text-xs text-muted">{book.entries.length} 条</span>
-                </label>
-              ))}
-              {!shown.length && <p className="px-2 py-1 text-xs text-muted">{books.length ? "没有匹配的世界书" : "工作区没有世界书"}</p>}
-            </div>
-          </section>
+          <BookPackagingOptions card={card} books={books} linkedIds={linkedIds} value={packaging} onChange={setPackaging} />
           {!prepared && <p className="text-sm text-danger">替换原内嵌世界书前，请选择至少一本世界书。</p>}
           {prepared && <p className="text-sm" aria-live="polite">
-            原有 {prepared.originalCount} 条 · 已选 {prepared.selectedCount} 条 · 预计导出 {prepared.entryCount} 条
+            原有 {prepared.originalCount} 条{prepared.editedCount !== undefined && " · 编辑版 " + prepared.editedCount + " 条"}
+            {" · 另选 " + prepared.selectedCount + " 条 · 预计导出 " + prepared.entryCount + " 条"}
           </p>}
-          {originalBook && selection.size > 0 && mode === "keep" && <p className="text-xs text-muted">当前只导出原内嵌书。可切换为合并或替换以加入所选条目。</p>}
           <ul className="space-y-1 text-xs leading-5 text-muted">
             {prepared?.warnings.map((warning) => <li key={warning}>{warning}</li>)}
             {needsAssets && !(format.container === "png" && coverMode === "original") &&

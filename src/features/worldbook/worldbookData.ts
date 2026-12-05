@@ -57,6 +57,7 @@ export function normalizeWorldBook(input: unknown): WorldBook {
   const used = new Set<string>();
   return {
     id: nonEmptyId(raw.id) ? raw.id : genId(),
+    ...(nonEmptyId(raw.embeddedFromCardId) ? { embeddedFromCardId: raw.embeddedFromCardId } : {}),
     name: typeof raw.name === "string" ? raw.name : "",
     folders,
     entries: entries.map((e): WorldBookEntry => {
@@ -74,6 +75,8 @@ export function normalizeWorldBook(input: unknown): WorldBook {
         id,
         ...(typeof e.sourceId === "number" || typeof e.sourceId === "string" ? { sourceId: e.sourceId } : {}),
         ...(typeof e.sourceComment === "string" ? { sourceComment: e.sourceComment } : {}),
+        ...(typeof e.embeddedEntryIndex === "number" && Number.isInteger(e.embeddedEntryIndex) && e.embeddedEntryIndex >= 0
+          ? { embeddedEntryIndex: e.embeddedEntryIndex } : {}),
         folderId: nonEmptyId(e.folderId) && folderIds.has(e.folderId) ? e.folderId : null,
         ...(typeof e.displayOrder === "number" && Number.isFinite(e.displayOrder)
           ? { displayOrder: e.displayOrder } : {}),
@@ -101,9 +104,10 @@ export function loadWorldBooks(workspace: { worldbooks?: unknown[]; worldbook?: 
 }
 
 export function copyWorldBook(book: WorldBook): WorldBook {
+  const { embeddedFromCardId: _source, ...independentBook } = book;
   const ids = new Map(book.folders.map((f) => [f.id, genId()]));
   return {
-    ...book,
+    ...independentBook,
     id: genId(),
     name: (book.name.trim() || "未命名世界书") + " (副本)",
     folders: book.folders.map((f) => ({
@@ -130,5 +134,5 @@ export function readWorldBookBackup(text: string): WorldBook {
       !Array.isArray(book.entries) || !Array.isArray(book.folders)) {
     throw new Error("请选择本编辑器导出的世界书备份（版本 1）。");
   }
-  return normalizeWorldBook({ ...book, id: genId() });
+  return normalizeWorldBook({ ...book, id: genId(), embeddedFromCardId: undefined });
 }
