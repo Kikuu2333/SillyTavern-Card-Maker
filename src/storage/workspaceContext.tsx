@@ -125,6 +125,7 @@ export function WorkspaceProvider({ children }: { children: ReactNode }) {
   >({});
   const [theme, setThemeState] = useState<ThemeId>("dark");
   const [settings, setSettings] = useState<AppSettings>({});
+  const settingsRef = useRef<AppSettings>({});
   const [skills, setSkillsState] = useState<Skill[]>([]);
   const [activeSkills, setActiveSkills] = useState<
     Partial<Record<FeatureKey, string[]>>
@@ -160,9 +161,11 @@ export function WorkspaceProvider({ children }: { children: ReactNode }) {
         ) as Partial<Record<FeatureKey, string>>,
       );
       const saved = ws.settings?.theme ?? "dark";
-      setTheme(saved);
+      // 恢复主题只更新界面。提交设置时再写盘，避免启动时覆盖已保存的其他字段。
+      setThemeState(saved);
       applyThemeClass(saved);
-      setSettings(ws.settings ?? {});
+      settingsRef.current = ws.settings ?? {};
+      setSettings(settingsRef.current);
       setPrecisionState(ws.precisionReferences ?? {});
       // 启动时应用窗口尺寸（默认 1080p）
       const size = ws.settings?.windowSize ?? "1080p";
@@ -221,13 +224,11 @@ export function WorkspaceProvider({ children }: { children: ReactNode }) {
   const setTheme = (t: ThemeId) => {
     setThemeState(t);
     applyThemeClass(t);
-    setSettings((s) => ({ ...s, theme: t }));
-    void updateWorkspace({ settings: { ...settings, theme: t } });
+    updateSettings({ theme: t });
   };
 
   const setWindowSize = (size: WindowSizeId) => {
-    setSettings((s) => ({ ...s, windowSize: size }));
-    void updateWorkspace({ settings: { ...settings, windowSize: size } });
+    updateSettings({ windowSize: size });
     if (isTauri()) {
       void applyWindowSize(size);
     }
@@ -352,11 +353,10 @@ export function WorkspaceProvider({ children }: { children: ReactNode }) {
   };
 
   const updateSettings = (patch: Partial<AppSettings>) => {
-    setSettings((prev) => {
-      const next = { ...prev, ...patch };
-      void updateWorkspace({ settings: next });
-      return next;
-    });
+    const next = { ...settingsRef.current, ...patch };
+    settingsRef.current = next;
+    setSettings(next);
+    void updateWorkspace({ settings: next });
   };
 
   // 字体设置 → CSS 变量（未设置时移除变量，回落到默认栈）

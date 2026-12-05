@@ -327,12 +327,12 @@ export default function ChatPanel({
     ];
   };
 
+  const workspaceIssue = unresolvedLegacy.length
+    ? "旧工作区中有无法确认的文件，请打开工作区重新勾选并清除旧记录。"
+    : workspaceFiles.blocked;
   const checkWorkspace = () => {
-    const issue = unresolvedLegacy.length
-      ? "旧工作区中有无法确认的文件，请打开工作区重新勾选并清除旧记录。"
-      : workspaceFiles.blocked;
-    if (issue) flashNotice(issue);
-    return !issue;
+    if (workspaceIssue) flashNotice(workspaceIssue);
+    return !workspaceIssue;
   };
 
   const doSend = () => {
@@ -461,7 +461,7 @@ export default function ChatPanel({
   const deferredAttachments = useDeferredValue(attachments);
   const lastReply = useMemo(() => [...messages].reverse().find((message) => message.role === "assistant"), [messages]);
   const lastUsage = lastReply?.usage;
-  const ctxBudget = useMemo(() => ctxOpen && !streaming && selProfile ? prepareChatRequest({
+  const ctxBudget = useMemo(() => ctxOpen && !streaming && !workspaceIssue && selProfile ? prepareChatRequest({
     ...selProfile,
     effort,
     system: buildSystem(controller?.phase === "ready" ? "modify" : "chat"),
@@ -470,7 +470,7 @@ export default function ChatPanel({
       ...(deferredInput.trim() ? [{ role: "user" as const, content: deferredInput.trim() }] : []),
       ...deferredAttachments.map((attachment) => createAttachmentMessage(attachment.id, attachment.name, attachment.content)),
     ], deferredMessages.length),
-  }).budget : undefined, [ctxOpen, streaming, selProfile, effort, buildSystem, controller?.phase, deferredMessages, deferredInput, deferredAttachments]);
+  }).budget : undefined, [ctxOpen, streaming, workspaceIssue, selProfile, effort, buildSystem, controller?.phase, deferredMessages, deferredInput, deferredAttachments]);
   const gaugeBudget = ctxBudget ?? lastReply?.contextEstimate;
   const ctxPct = gaugeBudget ? (gaugeBudget.input + gaugeBudget.outputReserve) / gaugeBudget.window : 0;
 
@@ -1089,7 +1089,7 @@ export default function ChatPanel({
                 }}
               >
                 <h2 className="mb-2 text-xs font-semibold">下一次发送 · 上下文容量</h2>
-                {ctxBudget ? <ContextBudgetDetails budget={ctxBudget} /> : <p className="text-xs text-muted">{streaming ? "生成结束后更新下一次发送的估算。" : "请先选择模型。"}</p>}
+                {ctxBudget ? <ContextBudgetDetails budget={ctxBudget} /> : <p className="text-xs text-muted">{workspaceIssue || (streaming ? "生成结束后更新下一次发送的估算。" : "请先选择模型。")}</p>}
                 {lastReply?.contextEstimate && (
                   <details className="mt-2 border-t border-border pt-2 text-xs">
                     <summary className="mb-2 cursor-pointer">上一条请求</summary>
