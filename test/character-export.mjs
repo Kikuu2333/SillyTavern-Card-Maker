@@ -221,6 +221,10 @@ test("旧 tEXt、zTXt、iTXt 全部清理，只有当前角色引用的原图资
   assert.equal(JSON.parse(readPngCard(dual).json).name, "良好");
   assert.throws(() => readPngCard(image), /没有可读取/);
   assert.throws(() => readPngCard(image.subarray(0, image.length - 1)), /不完整/);
+  const corrupt = Buffer.from(image);
+  const idatTypeAt = corrupt.indexOf("IDAT");
+  corrupt[idatTypeAt + 4] ^= 0xff;
+  assert.throws(() => writePngCard(corrupt, {}), /IDAT 数据块校验失败/);
 });
 
 test("导出只接收所选角色数据及世界书，不序列化工作区、图片引用或 AI 状态", () => {

@@ -95,6 +95,12 @@ function textKeyword({ type, data }: Chunk): string {
   return end > 0 ? decoder.decode(data.subarray(0, end)) : "";
 }
 
+function validChunkCrc({ bytes }: Chunk): boolean {
+  const end = bytes.length - 4;
+  const stored = new DataView(bytes.buffer, bytes.byteOffset, bytes.byteLength).getUint32(end);
+  return crc32(bytes.subarray(4, end)) === stored;
+}
+
 function textChunk(keyword: CardKey, json: string): Uint8Array {
   const bytes = encoder.encode(json);
   const binary: string[] = [];
@@ -116,6 +122,7 @@ export function writePngCard(png: Uint8Array, payloads: PngCardPayloads, assets?
     const lower = keyword.toLowerCase();
     if (lower === "chara" || lower === "ccv3" ||
         (lower.startsWith(assetPrefix) && assets !== "all" && !assets?.has(keyword.slice(assetPrefix.length)))) continue;
+    if (!validChunkCrc(chunk)) throw new Error("PNG 的 " + chunk.type + " 数据块校验失败，请更换有效图片。");
     result.push(chunk.bytes);
     if (chunk.type === "IHDR") {
       for (const key of CARD_KEYS) {
@@ -134,7 +141,7 @@ export function readPngCard(png: Uint8Array): { json: string; usedFallback: bool
     const key = textKeyword(chunk).toLowerCase();
     if (chunk.type === "tEXt" && (key === "ccv3" || key === "chara")) {
       const values = candidates.get(key) ?? [];
-      values.push(chunk.data.subarray(chunk.data.indexOf(0) + 1));
+      if (validChunkCrc(chunk)) values.push(chunk.data.subarray(chunk.data.indexOf(0) + 1));
       candidates.set(key, values);
     }
   }

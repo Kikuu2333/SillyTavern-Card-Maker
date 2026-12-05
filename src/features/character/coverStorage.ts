@@ -12,9 +12,9 @@ async function openStorage(): Promise<IDBDatabase> {
 }
 
 export async function saveImportedCover(png: Uint8Array): Promise<string> {
-  const db = await openStorage();
   const digest = await crypto.subtle?.digest("SHA-256", png as BufferSource);
   const id = digest ? Array.from(new Uint8Array(digest), (byte) => byte.toString(16).padStart(2, "0")).join("") : genId();
+  const db = await openStorage();
   try {
     await new Promise<void>((resolve, reject) => {
       const transaction = db.transaction(STORE, "readwrite");

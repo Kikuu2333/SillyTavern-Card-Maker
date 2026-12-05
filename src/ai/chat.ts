@@ -113,7 +113,7 @@ export function prepareChatRequest(opts: ChatRequestOptions): PreparedChatReques
   const prepare = (url: string, headers: Record<string, string>, body: Record<string, unknown>, reserve: number) => ({
     url,
     provider,
-    apiKey: opts.profile.apiKey,
+    apiKey: provider === "openai" ? opts.profile.apiKey.trim() : opts.profile.apiKey,
     init: { method: "POST", headers: { "Content-Type": "application/json", ...headers }, body: JSON.stringify(body) },
     budget: estimateContext(opts.profile, opts.model, reserve, systemParts, messageParts),
   });

@@ -179,7 +179,7 @@ assert.equal(edited.folderId, undefined);
 assert.equal(edited.displayOrder, undefined);
 
 // 14. PNG 角色卡写入 chara 块，提取的角色卡 JSON 可以交给现有导入器。
-const basePng = Buffer.from("iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+aV1sAAAAASUVORK5CYII=", "base64");
+const basePng = Buffer.from("iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR4nGPwCoiqBwADUAF0yfv/fQAAAABJRU5ErkJggg==", "base64");
 globalThis.document = {
   createElement(tag) {
     assert.equal(tag, "canvas");

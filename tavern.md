@@ -361,6 +361,8 @@ ChatPanel 接收可选 `controller`（character/worldbook/preset 各自提供）
 
 自动化运行 `pnpm exec tsc --noEmit`、`pnpm build`、前三批回归、`pnpm test:character-export` 和 `pnpm test:character-cover`。封面浏览器测试使用合成图，校验 JPEG、透明 WebP、重新加载后复用导入封面和双块内嵌书。可通过 `CHROMIUM_BIN` 指定 Chromium 或 Chrome 的可执行文件。Windows Artifact 由同一 PR 对应的 Windows x64 NSIS 工作流生成。
 
+另外用合成样本执行了 SillyTavern `82b64a4` 的 PNG 读取器和内嵌书转换函数，以及华灯 `e5006f3` 的 Kotlin PNG 读取器与内嵌书解析函数。两个解析器均通过了 V2/V3 JSON 和三种 PNG 的对应路径验证。原生客户端中的触发与界面仍按以下清单确认。
+
 - 用 PR 最新提交的 NSIS 安装包在 Windows 10/11 升级。确认旧存档、API、附件、工作区目录、嵌套世界书、联动及精准修改仍可使用。
 - 导入合成 V2/V3 JSON 及三种 PNG。关闭并重新打开应用，确认编辑后仍可复用原图和原内嵌书。用中文及含空格路径验证原生文件选择、另存和保护已有文件。
 - 选择透明 PNG、JPG/JPEG、透明 WebP，预览、更换、清除。确认导出图的尺寸、透明度、画面和当前卡块。用自带旧角色卡元数据的 PNG 检查只读到当前卡。
