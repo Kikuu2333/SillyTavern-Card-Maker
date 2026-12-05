@@ -22,6 +22,8 @@ export interface WorldBookEntry {
   displayOrder?: number;
   name: string;
   keys: string[];
+  secondaryKeys: string[];
+  selective: boolean;
   content: string;
   enabled: boolean;
   constant: boolean;
@@ -47,6 +49,8 @@ export function newEntry(): WorldBookEntry {
     folderId: null,
     name: "",
     keys: [],
+    secondaryKeys: [],
+    selective: true,
     content: "",
     enabled: true,
     constant: false,
@@ -58,4 +62,16 @@ export function newEntry(): WorldBookEntry {
 
 export function newWorldBook(): WorldBook {
   return { id: genId(), name: "", folders: [], entries: [] };
+}
+
+/** 保留有效的关键词原文，移除旧版空项和非字符串值。 */
+export function normalizeWorldBookKeywords(value: unknown): string[] {
+  return Array.isArray(value)
+    ? value.filter((key): key is string => typeof key === "string" && key.trim() !== "")
+    : [];
+}
+
+export function getWorldBookSelective(value: unknown, secondaryKeys: string[]): boolean {
+  // 精简旧条目未声明 selective 时，两端的扫描器都只使用主关键词。
+  return typeof value === "boolean" ? value : secondaryKeys.length === 0;
 }

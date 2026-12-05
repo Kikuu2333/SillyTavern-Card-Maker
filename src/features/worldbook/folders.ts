@@ -130,6 +130,36 @@ export function reorderFolder(book: WorldBook, id: string, delta: -1 | 1): World
   return book;
 }
 
+export type EntryReorder = "up" | "down" | "top" | "bottom";
+
+export function reorderEntry(book: WorldBook, id: string, direction: EntryReorder): WorldBook {
+  const index = indexWorldBook(book);
+  const entry = index.entriesById.get(id);
+  if (!entry) return book;
+  const siblings = index.displayEntries(entry.folderId);
+  const position = siblings.findIndex((sibling) => sibling.id === id);
+  const target = { up: position - 1, down: position + 1, top: 0, bottom: siblings.length - 1 }[direction];
+  if (target < 0 || target >= siblings.length || target === position) return book;
+
+  const ordered = siblings.slice();
+  ordered.splice(position, 1);
+  ordered.splice(target, 0, entry);
+  return applyDisplayOrder(book, entry.folderId, ordered);
+}
+
+function applyDisplayOrder(book: WorldBook, folderId: FolderId, display: WorldBookEntry[]): WorldBook {
+  const ordering = new Map(display.map((entry, order) => [entry.id, order]));
+  return {
+    ...book,
+    entries: book.entries.map((entry) => {
+      const displayOrder = ordering.get(entry.id);
+      if (displayOrder === undefined || (entry.folderId === folderId && entry.displayOrder === displayOrder))
+        return entry;
+      return { ...entry, folderId, displayOrder };
+    }),
+  };
+}
+
 export function moveEntries(
   book: WorldBook,
   ids: ReadonlySet<string>,
@@ -152,16 +182,7 @@ export function moveEntries(
   const insertAt = typeof beforeId === "string" ? destination.findIndex((e) => e.id === beforeId) : destination.length;
   const display = [...destination.slice(0, insertAt), ...moved, ...destination.slice(insertAt)];
   if (display.every((entry, i) => entry === current[i])) return book;
-  const ordering = new Map(display.map((entry, order) => [entry.id, order]));
-  return {
-    ...book,
-    entries: book.entries.map((entry) => {
-      const displayOrder = ordering.get(entry.id);
-      if (displayOrder === undefined || (entry.folderId === folderId && entry.displayOrder === displayOrder))
-        return entry;
-      return { ...entry, folderId, displayOrder };
-    }),
-  };
+  return applyDisplayOrder(book, folderId, display);
 }
 
 export function deleteFolder(book: WorldBook, id: string, mode: "keep" | "recursive"): WorldBook {

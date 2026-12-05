@@ -291,3 +291,12 @@ ChatPanel 接收可选 `controller`（character/worldbook/preset 各自提供）
 - `indexWorldBook(book)` 提供 `entriesInFolder(id, recursive)`、`entryPath(entryId)`、`resolveSelection(folderIds, entryIds)`。文件夹和条目 ID 以单本为范围，跨范围合并时按稳定条目 ID 去重，返回原始条目数组顺序。`null` 是根目录，递归选根即为全书。目录遍历和循环修复使用迭代。
 - 应用内自动及手动存档沿用现有世界书快照，恢复时走同一归一化路径。外部备份使用 `{ format: "stcm.worldbook", version: 1, book }`，恢复为独立世界书，保留书内 ID。应用内 AI 撤销只撤销 AI 对条目的变动，避免回退随后的移动或目录修改。
 - 自动验证命令为 `pnpm exec tsc --noEmit`、`pnpm build`、`pnpm test:converter`、`pnpm test:workspace`、`pnpm test:worldbook`。Windows 工作流在 PR 上检出 PR head SHA。
+
+### Windows 实机反馈修订
+
+- Tauri 2 配置说明指出，Windows 的 HTML5 拖放需要为相应窗口设置 `dragDropEnabled: false`。本项目的原生附件和工作区路径由 `plugin-dialog` 选择并通过 `plugin-fs` 读取，源码无 Tauri 原生拖入事件订阅。主窗口拦截外部文件拖入的网页默认导航，保留内部 HTML5 拖放和手动移动。 [Tauri 窗口配置](https://v2.tauri.app/reference/config/#dragdropenabled)
+- 华灯默认分支 `e5006f3` 的 `LorebookSerializer` 用 Kotlin serialization 解码 `Map<String, SillyTavernEntry>`，且要求至少有一条条目。主、次关键词均为 `List<String>`，元素 `null` 使整本书的解码失败。条目类的字段都有默认值。解码开启 `ignoreUnknownKeys`，文件名用来给书命名，标准 JSON 顶层 `name` 和数字 `uid` 可保留。华灯为导入条目另建 UUID。 [华灯解码与转换](https://github.com/MiaoWuNYA/rikkahub-sillytavern-android/blob/e5006f36cf50451c1598f922cc0eacca40b04ac6/app/src/main/java/me/rerere/rikkahub/data/export/ExportSerializer.kt#L171) · [华灯条目数据类](https://github.com/MiaoWuNYA/rikkahub-sillytavern-android/blob/e5006f36cf50451c1598f922cc0eacca40b04ac6/app/src/main/java/me/rerere/rikkahub/data/export/ExportSerializer.kt#L578)
+- 主、次关键词分别存为 `keys` 与 `secondaryKeys`，旧存档中的 `extra.keysecondary`、`secondary_keys` 和 `selective` 迁移到对应字段。空值和非字符串关键词清理为有效字符串数组。完整模板默认值取自 SillyTavern `82b64a4`，标准导出校验已知字段类型，继续写回有效的触发值和未知扩展。只设置了一侧的概率控制和从 `extensions` 回退的递归控制保留缺省行为。SillyTavern 可接受小数注入顺序，华灯用 `Int` 解码。本次保留有意填写的小数以维持 SillyTavern 排序。 [SillyTavern 新条目模板](https://github.com/SillyTavern/SillyTavern/blob/82b64a45c34facbc98ff4b9f33c067d3ccab6a17/public/scripts/world-info.js#L4082)
+- 条目排序复用目录内 `displayOrder` 写回逻辑。工作区按原逻辑保存显示位置，导出使用底层 `entries` 顺序。UI 支持根目录和子文件夹。
+- 当前角色卡页面支持 JSON 导入与导出、PNG 导出。PNG 回归从生成文件提取 `chara` 块并验证 JSON 往返。Windows WebView2 拖放和华灯应用内导入仍需安装新版后实机确认。
+- 以华灯相同版本的 Kotlin serialization 独立编译上述原始数据类和 `DefaultJson` 配置。使用合成样本复现旧版 `[null]` 的反序列化失败，并验证修正后可解码空白条目、多主关键词、独立次要关键词和自定义触发参数。

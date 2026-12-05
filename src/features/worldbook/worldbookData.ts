@@ -1,4 +1,11 @@
-import { type EntryPosition, type WorldBook, type WorldBookEntry, type WorldBookFolder } from "../../types/worldbook";
+import {
+  getWorldBookSelective,
+  normalizeWorldBookKeywords,
+  type EntryPosition,
+  type WorldBook,
+  type WorldBookEntry,
+  type WorldBookFolder,
+} from "../../types/worldbook";
 import { genId } from "../../utils/id";
 
 function record(value: unknown): Record<string, unknown> {
@@ -58,6 +65,8 @@ export function normalizeWorldBook(input: unknown): WorldBook {
         do { id = genId(); } while (reserved.has(id) || used.has(id));
       }
       used.add(id);
+      const { keysecondary, secondary_keys, selective, ...extra } = record(e.extra);
+      const secondaryKeys = normalizeWorldBookKeywords(e.secondaryKeys ?? keysecondary ?? secondary_keys);
       const position: EntryPosition =
         e.position === "after" || (typeof e.position === "number" && Number.isFinite(e.position))
           ? e.position : "before";
@@ -67,13 +76,15 @@ export function normalizeWorldBook(input: unknown): WorldBook {
         ...(typeof e.displayOrder === "number" && Number.isFinite(e.displayOrder)
           ? { displayOrder: e.displayOrder } : {}),
         name: typeof e.name === "string" ? e.name : "",
-        keys: Array.isArray(e.keys) ? e.keys.map(String) : [],
+        keys: normalizeWorldBookKeywords(e.keys),
+        secondaryKeys,
+        selective: getWorldBookSelective(e.selective ?? selective, secondaryKeys),
         content: typeof e.content === "string" ? e.content : "",
         enabled: e.enabled !== false,
         constant: e.constant === true,
         order: typeof e.order === "number" && Number.isFinite(e.order) ? e.order : 100,
         position,
-        extra: record(e.extra),
+        extra,
       };
     }),
     ...(raw.extra ? { extra: record(raw.extra) } : {}),

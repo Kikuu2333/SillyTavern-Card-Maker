@@ -131,6 +131,7 @@ function WorldBookEditor({ book, books, wb, openFiles }: {
   const q = search.trim().toLowerCase();
   const results = useMemo(() => q ? book.entries.filter((e) =>
     e.name.toLowerCase().includes(q) || e.keys.some((k) => k.toLowerCase().includes(q)) ||
+    e.secondaryKeys.some((k) => k.toLowerCase().includes(q)) ||
     e.content.toLowerCase().includes(q),
   ) : book.entries, [book.entries, q]);
   const allSelected = results.length > 0 && results.every((e) => selected.has(e.id));
@@ -389,6 +390,12 @@ function WorldBookEditor({ book, books, wb, openFiles }: {
           moveEntries={(ids, folderId) => { wb.moveEntries(ids, folderId); showFolder(folderId); }}
           remove={wb.deleteFolder}
           reorder={wb.reorderFolder}
+          reorderEntry={(id, direction) => {
+            wb.reorderEntry(id, direction);
+            const entry = index.entriesById.get(id);
+            if (entry) showFolder(entry.folderId);
+            setSearch("");
+          }}
           addEntry={addEntry}
         />
       )}
@@ -533,8 +540,9 @@ function EntryCard({
           className="btn btn-ghost shrink-0 px-2 py-1"
           onClick={(event) => { event.stopPropagation(); onMove(); }}
           aria-label={`移动条目「${title}」`}
+          title="移动或调整显示顺序"
         >
-          移动
+          移动 / 排序
         </button>
         <DragHandle
           label={`拖动条目「${title}」`}
@@ -557,7 +565,7 @@ function EntryCard({
               />
             </label>
             <label className="block">
-              <span className="label">关键词 Keys（逗号分隔）</span>
+              <span className="label">主关键词 Keys（逗号分隔）</span>
               <input
                 className="input"
                 value={entry.keys.join(", ")}
@@ -566,6 +574,22 @@ function EntryCard({
                 }
                 placeholder="神乐集团, 神乐"
               />
+            </label>
+            <label className="block">
+              <span className="label">次要关键词（逗号分隔）</span>
+              <input
+                className="input"
+                value={entry.secondaryKeys.join(", ")}
+                onChange={(ev) => onChange({ secondaryKeys: ev.target.value.split(/[,，]/).map((k) => k.trim()) })}
+              />
+            </label>
+            <label className="flex self-end items-center gap-1.5 py-2 text-sm">
+              <input
+                type="checkbox"
+                checked={entry.selective}
+                onChange={(ev) => onChange({ selective: ev.target.checked })}
+              />
+              使用次要关键词
             </label>
           </div>
 

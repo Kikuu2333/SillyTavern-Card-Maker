@@ -9,7 +9,7 @@ import {
 import { parseWorldBook } from "../../sillytavern/worldbook";
 import { loadWorkspace, updateWorkspace } from "../../storage/workspace";
 import { genId } from "../../utils/id";
-import { addFolder, deleteFolder, moveEntries, moveFolder, renameFolder, reorderFolder } from "./folders";
+import { addFolder, deleteFolder, moveEntries, moveFolder, renameFolder, reorderEntry, reorderFolder, type EntryReorder } from "./folders";
 import { copyWorldBook, loadWorldBooks, readWorldBookBackup } from "./worldbookData";
 
 function organizationChanged(previous: WorldBook[] | null, next: WorldBook[]) {
@@ -173,6 +173,7 @@ export function useWorldBooks() {
     renameFolder: (id: string, name: string) => changeActive((book) => renameFolder(book, id, name)),
     moveFolder: (id: string, parentId: FolderId) => changeActive((book) => moveFolder(book, id, parentId)),
     reorderFolder: (id: string, delta: -1 | 1) => changeActive((book) => reorderFolder(book, id, delta)),
+    reorderEntry: (id: string, direction: EntryReorder) => changeActive((book) => reorderEntry(book, id, direction)),
     moveEntries: (ids: ReadonlySet<string>, folderId: FolderId, beforeId?: string | null) =>
       changeActive((book) => moveEntries(book, ids, folderId, beforeId)),
     deleteFolder: (id: string, mode: "keep" | "recursive") => changeActive((book) => deleteFolder(book, id, mode)),

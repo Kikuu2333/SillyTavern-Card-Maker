@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import {
-  addFolder, deleteFolder, indexWorldBook, moveEntries, moveFolder, renameFolder, reorderFolder,
+  addFolder, deleteFolder, indexWorldBook, moveEntries, moveFolder, renameFolder, reorderEntry, reorderFolder,
 } from "./tmp-worldbook-folders.mjs";
 import {
   copyWorldBook, loadWorldBooks, normalizeWorldBook, readWorldBookBackup, worldBookBackupText,
@@ -70,6 +70,35 @@ test("条目跨目录及批量移动、目录内排序和返回根目录保留�
   assert.equal(moveEntries(next, new Set(["e1"]), "unknown"), next);
   assert.equal(moveEntries(next, new Set(["e1"]), null, "e1"), next);
   assert.equal(worldBookToJsonText(next), start);
+});
+
+test("根目录与子文件夹支持四种显示排序，标准导出与内部 ID 保持一致", () => {
+  for (const directory of [null, "c"]) {
+    const initial = directory === null ? example() : moveEntries(example(), new Set(["e1", "e2", "e3"]), directory);
+    const view = (book) => ids(indexWorldBook(book).displayEntries(directory));
+    const original = worldBookToJsonText(initial);
+    const allIds = ids(initial.entries);
+    const first = reorderEntry(initial, "e2", "up");
+    assert.deepEqual(view(first), ["e2", "e1", "e3", ...(directory === null ? ["e4"] : [])]);
+    assert.equal(reorderEntry(first, "e2", "up"), first);
+    assert.equal(reorderEntry(first, "e2", "top"), first);
+    const second = reorderEntry(first, "e2", "down");
+    assert.deepEqual(view(second), view(initial));
+    const last = reorderEntry(second, "e2", "bottom");
+    assert.equal(view(last).at(-1), "e2");
+    assert.equal(reorderEntry(last, "e2", "bottom"), last);
+    assert.equal(reorderEntry(last, "e2", "down"), last);
+    const top = reorderEntry(last, "e2", "top");
+    assert.equal(view(top)[0], "e2");
+    assert.equal(reorderEntry(top, "invalid", "up"), top);
+    for (const book of [first, second, last, top]) {
+      assert.equal(worldBookToJsonText(book), original);
+      assert.deepEqual(ids(book.entries), allIds);
+      assert.deepEqual(book.entries.map((e) => e.folderId), initial.entries.map((e) => e.folderId));
+      assert.deepEqual(view(normalizeWorldBook(JSON.parse(JSON.stringify(book)))), view(book));
+      assert.deepEqual(view(readWorldBookBackup(worldBookBackupText(book))), view(book));
+    }
+  }
 });
 
 test("移动整棵树并阻止自引用、移入后代和无效目录", () => {
@@ -159,6 +188,60 @@ test("标准导出包含嵌套条目，保留次要关键词、位置、递归�
   assert.deepEqual(output.custom_book, standard.custom_book);
 });
 
+test("新建空白条目与旧版 null 关键词从存档安全导出，次要关键词保持独立", () => {
+  const old = normalizeWorldBook({
+    id: "legacy",
+    entries: [
+      { id: "first", keys: [null], extra: { keysecondary: [null] } },
+      { id: "second", keys: ["主一", null, "主二", 0, ""], extra: { keysecondary: [null, "次一"], selective: false } },
+      { id: "third", keys: ["甲", "乙"], extra: { secondary_keys: [null, "丙"] } },
+    ],
+  });
+  const output = JSON.parse(worldBookToJsonText(old)).entries;
+  assert.deepEqual(Object.values(output).map((e) => [e.key, e.keysecondary]), [
+    [[], []], [["主一", "主二"], ["次一"]], [["甲", "乙"], ["丙"]],
+  ]);
+  assert.equal(output["1"].selective, false);
+  assert.equal(output["2"].selective, false);
+  assert.equal(output["2"].secondary_keys, undefined);
+  assert.deepEqual(old.entries[1].secondaryKeys, ["次一"]);
+  assert.deepEqual(old.entries[1].extra, {});
+  assert.deepEqual(normalizeWorldBook(old), old);
+});
+
+test("保留旧版只设单边概率及华灯递归扩展回退，修复标准字段类型", () => {
+  const imported = parseWorldBook(JSON.stringify({
+    entries: {
+      0: {
+        key: ["α", null], keysecondary: [false, "β"], probability: 30,
+        extensions: { exclude_recursion: true, prevent_recursion: false, delay_until_recursion: 3, custom: [1] },
+      },
+      1: { useProbability: true, depth: "invalid", groupOverride: {}, triggers: [null, "normal"], extensions: [] },
+      2: { probability: null, useProbability: false, matchWholeWords: null, delayUntilRecursion: true },
+    },
+  }));
+  const out = JSON.parse(worldBookToJsonText(imported)).entries;
+  assert.deepEqual(out["0"].key, ["α"]);
+  assert.deepEqual(out["0"].keysecondary, ["β"]);
+  assert.equal(out["0"].selective, false);
+  assert.equal(out["0"].probability, 30);
+  assert.equal(out["0"].useProbability, undefined);
+  for (const field of ["excludeRecursion", "preventRecursion", "delayUntilRecursion"]) {
+    assert.equal(out["0"][field], undefined);
+  }
+  assert.deepEqual(out["0"].extensions, imported.entries[0].extra.extensions);
+  assert.equal(out["1"].useProbability, true);
+  assert.equal(out["1"].probability, undefined);
+  assert.equal(out["1"].depth, 4);
+  assert.equal(out["1"].groupOverride, false);
+  assert.deepEqual(out["1"].triggers, ["normal"]);
+  assert.equal(out["1"].extensions, undefined);
+  assert.equal(out["2"].probability, null);
+  assert.equal(out["2"].useProbability, false);
+  assert.equal(out["2"].matchWholeWords, null);
+  assert.equal(out["2"].delayUntilRecursion, true);
+});
+
 test("编辑器备份往返保留内部 ID、空目录、显示顺序和扩展", () => {
   const book = moveEntries(example(), new Set(["e2", "e1"]), "c");
   const backup = worldBookBackupText(book);
@@ -173,7 +256,7 @@ test("编辑器备份往返保留内部 ID、空目录、显示顺序和扩展",
 
 test("复制世界书生成独立 ID，写盘重载后保留关系与第一批工作区数据", async () => {
   let book = moveEntries(example(), new Set(["e1", "e2"]), "c");
-  book = moveEntries(book, new Set(["e2"]), "c", "e1");
+  book = reorderEntry(book, "e2", "top");
   const copy = copyWorldBook(book);
   assert.notEqual(copy.id, book.id);
   assert.ok(copy.entries.every((entry) => !ids(book.entries).includes(entry.id)));

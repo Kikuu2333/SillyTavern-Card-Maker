@@ -124,3 +124,10 @@ test("ACL enables read_dir without changing existing filesystem scope or app ide
   assert.equal(tauri.identifier, "com.cardmaker.dev");
   assert.ok(tauri.bundle.targets.includes("nsis"));
 });
+
+
+test("主窗口交由 WebView 处理 HTML 拖放", async () => {
+  const tauri = JSON.parse(await readFile("src-tauri/tauri.conf.json", "utf8"));
+  const mainWindow = tauri.app.windows.find((window) => (window.label ?? "main") === "main");
+  assert.equal(mainWindow.dragDropEnabled, false);
+});

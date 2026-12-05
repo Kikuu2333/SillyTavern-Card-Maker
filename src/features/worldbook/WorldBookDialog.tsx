@@ -1,6 +1,6 @@
 import { useEffect, useId, useRef, useState, type ReactNode } from "react";
 import type { FolderId, WorldBookFolder } from "../../types/worldbook";
-import type { indexWorldBook } from "./folders";
+import type { EntryReorder, indexWorldBook } from "./folders";
 
 export function WorldBookDialog({ title, close, children }: {
   title: string;
@@ -42,7 +42,7 @@ export function formatFolderPath(folders: WorldBookFolder[]) {
 }
 
 export function FolderActions({
-  action, index, close, setAction, create, rename, moveFolder, moveEntries, remove, reorder, addEntry,
+  action, index, close, setAction, create, rename, moveFolder, moveEntries, remove, reorder, reorderEntry, addEntry,
 }: {
   action: FolderAction;
   index: ReturnType<typeof indexWorldBook>;
@@ -54,6 +54,7 @@ export function FolderActions({
   moveEntries(ids: ReadonlySet<string>, folderId: FolderId): void;
   remove(id: string, mode: "keep" | "recursive"): void;
   reorder(id: string, delta: -1 | 1): void;
+  reorderEntry(id: string, direction: EntryReorder): void;
   addEntry(id: string): void;
 }) {
   const folder = "id" in action ? index.foldersById.get(action.id) : undefined;
@@ -82,13 +83,29 @@ export function FolderActions({
   if (action.kind === "moveEntries") {
     const ids = new Set([...action.ids].filter((id) => index.entriesById.has(id)));
     const sources = new Set([...ids].map((id) => index.entriesById.get(id)!.folderId));
+    const entry = ids.size === 1 ? index.entriesById.get([...ids][0]) : undefined;
+    const siblings = entry ? index.displayEntries(entry.folderId) : [];
+    const position = entry ? siblings.findIndex((sibling) => sibling.id === entry.id) : -1;
     return (
       <MoveDialog
-        title={`移动 ${ids.size} 个条目`}
+        title={entry ? "移动或排序条目" : `移动 ${ids.size} 个条目`}
         index={index}
         current={sources.size === 1 ? [...sources][0] : undefined}
         close={close}
         submit={(destination) => { moveEntries(ids, destination); close(); }}
+        sorting={entry && (
+          <div className="mb-4 space-y-2 border-b border-border pb-4">
+            <p className="break-words text-xs text-muted">
+              {formatFolderPath(index.folderPath(entry.folderId))} · 显示位置 {position + 1} / {siblings.length}
+            </p>
+            <div className="flex flex-wrap gap-2">
+              <button type="button" className="btn" disabled={position === 0} onClick={() => reorderEntry(entry.id, "up")}>上移一位</button>
+              <button type="button" className="btn" disabled={position === siblings.length - 1} onClick={() => reorderEntry(entry.id, "down")}>下移一位</button>
+              <button type="button" className="btn" disabled={position === 0} onClick={() => reorderEntry(entry.id, "top")}>移至顶部</button>
+              <button type="button" className="btn" disabled={position === siblings.length - 1} onClick={() => reorderEntry(entry.id, "bottom")}>移至底部</button>
+            </div>
+          </div>
+        )}
       />
     );
   }
@@ -163,17 +180,19 @@ function NameDialog({ title, path, initialName, close, submit }: {
   );
 }
 
-function MoveDialog({ title, index, current, excluded, close, submit }: {
+function MoveDialog({ title, index, current, excluded, close, submit, sorting }: {
   title: string;
   index: ReturnType<typeof indexWorldBook>;
   current?: FolderId;
   excluded?: string;
   close(): void;
   submit(destination: FolderId): void;
+  sorting?: ReactNode;
 }) {
   const [destination, setDestination] = useState(current ?? "");
   return (
     <WorldBookDialog title={title} close={close}>
+      {sorting}
       <form onSubmit={(event) => {
         event.preventDefault();
         if ((destination || null) !== current) submit(destination || null);
