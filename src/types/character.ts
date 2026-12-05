@@ -34,6 +34,10 @@ export interface CharacterCard {
   coverId?: string;
   /** 工作区中从本卡原内嵌书提取的可编辑版本。 */
   embeddedWorldBookId?: string;
+  /** 本卡实际封装顺序。原内嵌脚本到资源的对应关系保留在 embeddedRegexIds。 */
+  regexIds?: string[];
+  embeddedRegexIds?: (string | null)[];
+  embeddedRegexSourceCardId?: string;
 }
 
 export const CHARACTER_TEXT_FIELDS = [

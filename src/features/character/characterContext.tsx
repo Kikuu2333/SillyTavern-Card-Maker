@@ -104,7 +104,10 @@ export function CharacterProvider({ children }: { children: ReactNode }) {
     if (!item || !cards) return;
     setUndoDepth(undoStackRef.current.length);
     setCards(cards.map((c) => (c.id === item.cardId
-      ? { ...item.card, embeddedWorldBookId: c.embeddedWorldBookId }
+      ? {
+        ...item.card, embeddedWorldBookId: c.embeddedWorldBookId, regexIds: c.regexIds,
+        embeddedRegexIds: c.embeddedRegexIds, embeddedRegexSourceCardId: c.embeddedRegexSourceCardId,
+      }
       : c)));
   }, [cards, setCards]);
 

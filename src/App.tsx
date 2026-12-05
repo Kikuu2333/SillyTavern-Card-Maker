@@ -5,6 +5,8 @@ import CharacterPage from "./pages/CharacterPage";
 import WorldBookPage from "./pages/WorldBookPage";
 import PresetPage from "./pages/PresetPage";
 import ArchivePage from "./pages/ArchivePage";
+import RegexPage from "./pages/RegexPage";
+import { useRegexLibrary } from "./features/regex/regexContext";
 import SettingsPage from "./pages/SettingsPage";
 import { useCharacterCtx } from "./features/character/characterContext";
 import { useWorldBookCtx } from "./features/worldbook/worldbookContext";
@@ -12,24 +14,9 @@ import { usePresetCtx } from "./features/preset/presetContext";
 import { useWorkspace } from "./storage/workspaceContext";
 import { THEME_LABELS, type ThemeId } from "./storage/workspace";
 
-function renderPage(page: PageId, visible: boolean, openWorldBook: (id: string) => void) {
-  switch (page) {
-    case "character":
-      return <CharacterPage onEditWorldBook={openWorldBook} />;
-    case "worldbook":
-      return <WorldBookPage visible={visible} />;
-    case "preset":
-      return <PresetPage />;
-    case "archive":
-      return <ArchivePage />;
-    case "settings":
-      return <SettingsPage />;
-  }
-}
-
 /**
  * 所有页面常驻（hidden 切换）：聊天记录与流式输出不中断。
- * 顶部导航：角色卡 / 世界书 / 预设 / 存档 / 设置 + 自动保存时间。
+ * 顶部导航：角色卡 / 世界书 / 预设 / 正则 / 存档 / 设置 + 自动保存时间。
  */
 export default function App() {
   const [page, setPage] = useState<PageId>("character");
@@ -37,6 +24,22 @@ export default function App() {
   const character = useCharacterCtx();
   const worldbook = useWorldBookCtx();
   const preset = usePresetCtx();
+  const { savedAt: regexSavedAt } = useRegexLibrary();
+  const [regexId, setRegexId] = useState<string>();
+  const content = {
+    character: <CharacterPage onEditWorldBook={(id) => {
+      worldbook.selectBook(id);
+      setPage("worldbook");
+    }} onEditRegex={(id) => {
+      setRegexId(id);
+      setPage("regex");
+    }} />,
+    worldbook: <WorldBookPage visible={page === "worldbook"} />,
+    preset: <PresetPage />,
+    regex: <RegexPage requestedId={regexId} onSelect={setRegexId} />,
+    archive: <ArchivePage />,
+    settings: <SettingsPage />,
+  };
 
   useEffect(() => {
     // 原生拖放关闭后，拦截外部文件的默认导航。附件仍通过文件选择器导入。
@@ -51,8 +54,8 @@ export default function App() {
     };
   }, []);
 
-  // 自动保存时间：显示最近一次保存（三个编辑域取最大）
-  const savedTimes = [character.savedAt, worldbook.savedAt, preset.savedAt].filter(
+  // 自动保存时间：显示最近一次保存
+  const savedTimes = [character.savedAt, worldbook.savedAt, preset.savedAt, regexSavedAt].filter(
     (t): t is Date => t instanceof Date,
   );
   const latestSaved = savedTimes.length
@@ -110,7 +113,7 @@ export default function App() {
       </header>
 
       <div className="flex min-h-0 flex-1">
-        {PAGES.filter((p) => p.id !== "settings" && p.id !== "archive").map((p) => (
+        {PAGES.filter((p) => p.id === "character" || p.id === "worldbook" || p.id === "preset").map((p) => (
           <aside
             key={p.id}
             className={
@@ -140,10 +143,7 @@ export default function App() {
               "body-font-zone min-w-0 flex-1 " + (p.id === page ? "block" : "hidden")
             }
           >
-            {renderPage(p.id, p.id === page, (id) => {
-              worldbook.selectBook(id);
-              setPage("worldbook");
-            })}
+            {content[p.id]}
           </main>
         ))}
       </div>

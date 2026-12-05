@@ -395,3 +395,47 @@ ChatPanel 接收可选 `controller`（character/worldbook/preset 各自提供）
 `{"bookId":"当前世界书真实 ID","operations":[...]}` 支持 `create_entry`、`update_entry`、`create_folder`、`move_entry`、`rename_folder`、`delete_entry`、`delete_folder`。新条目和目录由程序分配真实 ID。已有目标的 `id` 必须出现在本次发送时的清单里，且仍存在于请求绑定的书。目录字段可用真实 ID、`null` 或 `{"tempId":"同组已创建目录"}`。每组按顺序执行，先创建父目录，避免形成循环。旧 `entries` 回复中，无 ID 的条目按新增校验，声明 ID 的条目按修改校验。无效 ID 只报告失败。操作记录与文件夹不写入标准世界书 JSON。
 
 执行 `pnpm test:worldbook-ai` 核对混合操作、同名资源、目录设置、会话过期 ID、跨书限制、撤销、参考去重及标准文件。Windows 实机可用任一配置好的模型，从空书和已分类的书分别提出增量请求，核对计划、文件夹归属、失败项目、删除确认与撤销，再执行单条精准修改与标准 JSON 导出。
+
+## 第二阶段 2.1 · 正则资源库与角色卡封装
+
+基于第一阶段补充修复合并后的 `5427dac`。正则页可新建、编辑、测试、分类、批量管理和导入导出。正则替换内容与测试结果以纯文本展示。
+
+### 文件与字段
+
+| SillyTavern 字段 | 类型与用法 |
+|---|---|
+| `id` | 脚本 ID 字符串。保留导入值，缺失时生成。独立复制生成新脚本 ID。 |
+| `scriptName`、`findRegex`、`replaceString` | 名称、查找表达式、替换文本。查找和替换默认空白。支持普通表达式和 `/pattern/flags`。 |
+| `trimStrings` | 字符串数组。对替换模板引用的各匹配或捕获值按顺序移除字面文本，默认 `[]`。 |
+| `placement` | 位置数组。数字 `1` 用户输入、`2` AI 输出、`3` 斜杠命令、`5` 世界信息、`6` 推理。新建默认 `[1]`。导入缺字段时使用空数组，遗留的 `0`、`4` 及未知枚举仍保存。 |
+| `disabled`、`markdownOnly`、`promptOnly`、`runOnEdit` | 独立布尔值，默认均为 `false`。SillyTavern 在两层选项均关时走普通消息路径，均开时在显示和提示词路径分别应用。 |
+| `substituteRegex` | `0` 原样，`1` 替换宏，`2` 替换并转义宏值，默认 `0`。保留未知值。 |
+| `minDepth`、`maxDepth` | 可空整数，默认 `null`，包含范围端点。SillyTavern 忽略小于 `-1` 的最小深度和小于 `0` 的最大深度。 |
+
+独立 JSON 为单个脚本对象或有序脚本数组，未知字段随脚本保留。客户端导入时可重新分配脚本 ID。版本化的 `stcm.regex-library` 备份包含编辑器的文件夹、资源 ID、组、顺序和样本。恢复时按 ID 使用备份版本和顺序，并保留库中备份外的资源。批量另存沿用工作区的同名保护和逐文件报告。
+
+卡内使用 SillyTavern 扩展约定 `data.extensions.regex_scripts`。五种卡输出共用封装流程，双块 PNG 写入相同脚本。导入默认从原内嵌索引建立可编辑资源，取消提取可只保留原数据，旧卡可补提取。导出默认取已关联的编辑版。同一资源 ID 只加入一次，同名独立资源分别保留。删除编辑版后，关联队列里的原内嵌槽位可回退。导出可保留原件、合并、仅封装选择队列或去掉正则，原内嵌数据仍保存在工作区。
+
+### 关联与后续接口
+
+- `RegexResource.id` 是工作区身份。`RegexScript.id` 是交换文件中的身份。文件夹只组织显示。库、组和角色卡的顺序各自维护。
+- `RegexGroup.scriptIds` 有序引用资源。从组添加到卡时，按当时的顺序建立逐条引用。卡可独立重排。修改脚本会用于所有引用。修改组成员用于本组及之后添加的卡。
+- `CharacterCard.regexIds` 保存封装队列，`embeddedRegexIds` 记录原脚本槽位。两者独立于 `Workspace.links` 的 AI 参考。
+- `regexData.ts` 提供按稳定 ID 读取、更新与备份能力。`RegexRelatedTarget` 支持描述指定世界书条目、角色卡字段、输出格式及捕获绑定。`RegexSample` 与 `RegexTestResult` 定义保存样本及运行结果的结构。
+
+### 测试器与兼容边界
+
+测试使用 Web Worker 和原生 JavaScript 正则引擎，默认超时 1,500 毫秒，可调整。超时或取消后终止本次 Worker。结果包含完整文本、UTF-16 匹配范围和捕获组。替换支持 `{{match}}`、`$0`、`$1` 和 `$<name>`，裁剪作用于引用的匹配文本。模拟宏仅使用填写的文本映射，未知宏保留并提示。直接测试可检查空样本，消息模拟使用 SillyTavern 的消息条件。Flags 根据当前 WebView 严格校验，SillyTavern 的历史分隔符和无效 flags 回退可能产生差异。
+
+华灯 `e5006f3` 的角色卡原生导入路径会将同时开启的 `markdownOnly` 和 `promptOnly` 映射为仅提示词，主要映射用户输入与 AI 输出，会把空 `placement` 扩成这两个范围，并使用本地深度值。此路径的 `AssistantRegex` 转换未携带裁剪、查找宏模式及编辑时运行选项。制卡器保存并导出这些标准字段，客户端生效方式取决于实际版本和兼容运行路径。 [SillyTavern 正则文档](https://docs.sillytavern.app/extensions/regex/) · [SillyTavern 执行与位置](https://github.com/SillyTavern/SillyTavern/blob/82b64a45c34facbc98ff4b9f33c067d3ccab6a17/public/scripts/extensions/regex/engine.js#L281-L469) · [华灯角色卡提取](https://github.com/MiaoWuNYA/rikkahub-sillytavern-android/blob/e5006f36cf50451c1598f922cc0eacca40b04ac6/app/src/main/java/me/rerere/rikkahub/ui/pages/assistant/detail/AssistantImporter.kt#L1205-L1219) · [华灯字段映射](https://github.com/MiaoWuNYA/rikkahub-sillytavern-android/blob/e5006f36cf50451c1598f922cc0eacca40b04ac6/app/src/main/java/me/rerere/rikkahub/data/export/ExportSerializer.kt#L494-L548)
+
+### 人工验收清单
+
+1. 用 PR 对应的 Windows x64 NSIS 包升级。建立嵌套目录及两个共享脚本的组，拖拽目录和条目，验证执行顺序独立。保存样本，重启，再验证备份恢复。
+2. 导入单对象及数组，批量另存同名脚本，并检查已有文件保护。用超过 400,000 字符的合成替换内容测试编辑、撤销、查找、复制和完整输出。
+3. 测试编号、命名和空捕获、裁剪与模拟宏，以及来源、深度和编辑条件。运行超时样本后测试正常样本。
+4. 两张卡共享脚本，另一张用独立副本。修改共享脚本并检查影响提示。删除提取资源后确认回退，测试补提取及移除关联。
+5. 导入及导出 V2/V3 JSON、V2/V3 PNG 和双块 PNG。依次检查默认提取、取消、旧卡补提取及编辑后封装，测试保留/合并/替换/无正则和批量导出。核对顺序、封面、世界书及其他扩展。
+6. 在实际安装的 SillyTavern 和华灯中验证两层的四种组合、深度为零、宏和裁剪。用 Windows 安装版回归世界书增量、精准修改、AI 联动和 Skill 导入。
+
+自动回归使用 `pnpm test:regex` 和 `pnpm test:regex-browser`。后者在 Chromium 中实际终止 Worker 并验证恢复。完整客户端的交互与执行需要按清单实机验收。

@@ -40,6 +40,8 @@ jobs:
           pnpm test:character-cover
           pnpm test:batch-export
           pnpm test:worldbook-ai
+          pnpm test:regex
+          pnpm test:regex-browser
       - name: Build Windows installer
         run: pnpm tauri build --bundles nsis -- --locked
       - uses: actions/upload-artifact@v4
