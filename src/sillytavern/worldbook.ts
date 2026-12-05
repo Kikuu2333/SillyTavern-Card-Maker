@@ -5,7 +5,6 @@ import {
   normalizeWorldBookKeywords,
   type WorldBook,
   type WorldBookEntry,
-  type EntryPosition,
 } from "../types/worldbook";
 import { tryParseJson } from "../utils/json";
 
@@ -227,54 +226,4 @@ export function buildWorldBookJson(wb: WorldBook): Record<string, unknown> {
 
 export function worldBookToJsonText(wb: WorldBook): string {
   return JSON.stringify(buildWorldBookJson(wb), null, 2);
-}
-
-/** 从 AI JSON 提取条目（generate / modify 通用） */
-export function parseAiEntries(
-  obj: Record<string, unknown>,
-): { entries: Record<string, unknown>[]; unknown: string[] } {
-  const unknown: string[] = [];
-  let list: Record<string, unknown>[] = [];
-  if (Array.isArray(obj.entries)) {
-    list = obj.entries.filter((e) => e && typeof e === "object") as Record<
-      string,
-      unknown
-    >[];
-  } else if (obj.entries && typeof obj.entries === "object") {
-    list = Object.values(obj.entries).filter(
-      (e) => e && typeof e === "object",
-    ) as Record<string, unknown>[];
-  } else {
-    for (const [k] of Object.entries(obj)) {
-      if (k === "entries") continue;
-      unknown.push(k);
-    }
-  }
-  return { entries: list, unknown };
-}
-
-/** 从单条 AI JSON 提取 patch（用于 modify：只取已知字段） */
-export function entryPatchFromAi(
-  raw: Record<string, unknown>,
-): { patch: Partial<WorldBookEntry>; unknownFields: string[] } {
-  const patch: Partial<WorldBookEntry> = {};
-  const unknown: string[] = [];
-  const o = raw;
-  if (typeof o.name === "string") patch.name = o.name;
-  if (Array.isArray(o.keys)) patch.keys = normalizeWorldBookKeywords(o.keys);
-  else if (Array.isArray(o.key)) patch.keys = normalizeWorldBookKeywords(o.key);
-  if (typeof o.content === "string") patch.content = o.content;
-  if (typeof o.enabled === "boolean") patch.enabled = o.enabled;
-  if (typeof o.disable === "boolean") patch.enabled = !o.disable;
-  if (typeof o.constant === "boolean") patch.constant = o.constant;
-  if (typeof o.order === "number") patch.order = o.order;
-  if (o.position === 1 || o.position === "after")
-    patch.position = "after" as EntryPosition;
-  else if (o.position === 0 || o.position === "before")
-    patch.position = "before" as EntryPosition;
-  for (const k of Object.keys(o)) {
-    if (!["id", "name", "keys", "key", "content", "enabled", "disable", "constant", "order", "position"].includes(k))
-      unknown.push(k);
-  }
-  return { patch, unknownFields: unknown };
 }

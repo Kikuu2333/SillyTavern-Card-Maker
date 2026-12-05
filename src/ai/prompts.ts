@@ -2,6 +2,7 @@ import type { FeatureKey } from "./types";
 import type { CharacterCard } from "../types/character";
 import type { Preset, PresetPrompt } from "../types/preset";
 import type { ContextPart } from "./contextBudget";
+import type { WorldBookAuthoringOptions } from "../features/worldbook/aiOperations";
 
 /** 取功能基础提示词：用户自定义优先（需求三十四） */
 export function getBasePrompt(
@@ -532,31 +533,24 @@ export function characterFieldModifyPrompt(
 
 /* ============ 世界书 ============ */
 
-/** 世界书正式生成 */
-export function worldbookGenerateRules(): string {
-  return `【正式生成阶段 - 世界书】
-现在根据以上全部讨论，生成 SillyTavern 世界书。
-只返回一个 JSON 对象（不要解释、不要 Markdown）：
-{"entries":[{"name":"条目名","keys":["关键词1","关键词2"],"content":"条目内容","enabled":true,"constant":false,"order":100}]}
-要求：
-- 每个条目内容独立、清晰、自包含
-- keys 是能实际触发该内容的关键词，避免过于宽泛的单字或常用词
-- 常驻设定（世界观总纲等）可用 constant:true，其余用 false
-- order 默认 100，越靠前插入越小
-- 文本用中文（除非讨论中另有语言要求）`;
-}
-
-/** 世界书局部修改（基于当前条目，按 id 只改指定条目） */
-export function worldbookModifyRules(): string {
-  return `【修改阶段 - 世界书】
-当前表单条目用 JSON 提供，含可修改条目的 id。标记为仅供参考的资料不可修改。
-
-用户提出了修改要求。严格遵守：
-- 只返回 {"entries":[{"id":"对应条目id", ...要修改的字段}]}
-- 只返回用户明确要求修改的条目，未修改的条目绝对不要返回
-- 每条只包含要修改的字段（name/keys/content/enabled/constant/order）
-- 基于上方当前内容做增量修改，未提及部分保持原样
-- 只返回 JSON，不要输出解释或 Markdown`;
+export function worldBookOperationRules(bookId: string, options: WorldBookAuthoringOptions): string {
+  const placement = options.placement === "root" ? "新增条目一律放入根目录，folderId 写 null。"
+    : options.placement === "folder" ? "新增条目一律放入用户指定文件夹，folderId 写 " + JSON.stringify(options.folderId) + "。"
+    : "根据主题和目录路径选用合适的已有文件夹。没有合适位置时使用根目录；允许创建时也可先建文件夹。";
+  return `【世界书增量操作】
+按最新用户要求和下面的当前 ID 清单，对同一本世界书提出增量计划。只返回 JSON，外层为 {"bookId":${JSON.stringify(bookId)},"operations":[...]}。
+operations 按顺序执行，可组合以下对象。尖括号是说明，须替换为当前清单中对应的真实 ID。
+- {"op":"create_entry","folderId":null,"fields":{"name":"新条目","keys":["主关键词"],"secondaryKeys":[],"content":"完整正文"}}
+- {"op":"update_entry","id":"<条目 ID>","fields":{"content":"替换后的完整正文"}}
+- {"op":"create_folder","tempId":"locations","name":"地点","parentId":null}
+- {"op":"move_entry","id":"<条目 ID>","folderId":"<文件夹 ID>"}
+- {"op":"rename_folder","id":"<文件夹 ID>","name":"新名称"}
+- 用户明确要求删除时才提出 {"op":"delete_entry","id":"<条目 ID>"} 或 {"op":"delete_folder","id":"<文件夹 ID>","mode":"keep"}。keep 保留直属内容并移到父目录；recursive 删除目录内全部内容。
+folderId 和 parentId 接受已有文件夹 ID、null（根目录），或者 {"tempId":"locations"} 引用本次前面成功创建的文件夹。程序给新资源分配真实 ID。已有资源须用本次清单里的稳定 ID，不用条目顺序、同名对象、旧消息或参考资料中的 ID。
+fields 只接受 name、keys、secondaryKeys、content、enabled、constant、selective、order、position。仅返回本次需改变的字段。关键词使用字符串数组，正文要完整，不用缩写替代。
+${placement}
+${options.allowCreateFolders ? "用户允许创建必要的文件夹。先创建父目录，再创建子目录和条目。" : "用户未允许创建文件夹，不提出 create_folder。"}
+只改用户指定的已有资源。新增若干条目时不移动、重命名或删除现有目录和条目，除非用户另有明确要求。其他世界书仅供参考。历史已应用的操作不要重放。无法确定真实目标时省略相应操作；没有变化时返回空 operations。`;
 }
 
 /* ============ 预设 ============ */

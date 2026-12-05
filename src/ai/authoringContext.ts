@@ -4,6 +4,8 @@ import type { Preset } from "../types/preset";
 import type { WorldBook, WorldBookEntry } from "../types/worldbook";
 import { resolveWorldBookReferences, type WorldBookReferences } from "../features/chat/worldBookReferences";
 import type { ContextPart } from "./contextBudget";
+import { indexWorldBook } from "../features/worldbook/folders";
+import type { WorldBookAuthoringOptions } from "../features/worldbook/aiOperations";
 
 export type InjectionMode = "full" | "custom" | "off";
 export type EntryLimits = { mode: InjectionMode; count: number; length: number };
@@ -116,6 +118,7 @@ export function buildAuthoringContext(
   options: {
     manual?: WorldBookReferences;
     editable?: WorldBook;
+    editableBodies?: WorldBookAuthoringOptions["bodies"];
     precision?: { book: WorldBook; target: WorldBookEntry; settings: PrecisionReferences };
   } = {},
 ): ContextPart[] {
@@ -196,9 +199,11 @@ export function buildAuthoringContext(
       const key = entryKey(editable, entry);
       const manual = refs.get(key)?.category === "manual";
       refs.delete(key);
+      if (!manual && options.editableBodies === "manual") continue;
       entries[manual ? "manual" : "other"].push(JSON.stringify({
         id: entry.id, name: entry.name, keys: entry.keys, secondaryKeys: entry.secondaryKeys,
-        content: manual || entry.content.length <= 2000 ? entry.content : entry.content.slice(0, 2000) + "…",
+        content: manual || options.editableBodies === "full" || entry.content.length <= 2000
+          ? entry.content : entry.content.slice(0, 2000) + "…",
         enabled: entry.enabled, constant: entry.constant, order: entry.order,
       }));
     }
@@ -223,6 +228,18 @@ export function buildAuthoringContext(
     parts.push({ category, text: `\n\n【${titles[category]}：${book.name || "未命名"}（仅供参考）】\n${lines.join("\n")}` });
   }
   return parts;
+}
+
+export function worldBookInventory(book: WorldBook): ContextPart {
+  const index = indexWorldBook(book);
+  const folders = book.folders.map(({ id, name, parentId }) => ({
+    id, name, parentId, path: index.folderPath(id).map((folder) => folder.name),
+  }));
+  const entries = book.entries.map(({ id, name, folderId }) => ({ id, name, folderId }));
+  return {
+    category: "structure",
+    text: "\n\n【本次可编辑世界书的 ID 清单】\n" + JSON.stringify({ bookId: book.id, name: book.name, folders, entries }),
+  };
 }
 
 export function buildWorldBookPrecisionContext(

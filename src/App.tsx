@@ -12,12 +12,12 @@ import { usePresetCtx } from "./features/preset/presetContext";
 import { useWorkspace } from "./storage/workspaceContext";
 import { THEME_LABELS, type ThemeId } from "./storage/workspace";
 
-function renderPage(page: PageId, openWorldBook: (id: string) => void) {
+function renderPage(page: PageId, visible: boolean, openWorldBook: (id: string) => void) {
   switch (page) {
     case "character":
       return <CharacterPage onEditWorldBook={openWorldBook} />;
     case "worldbook":
-      return <WorldBookPage />;
+      return <WorldBookPage visible={visible} />;
     case "preset":
       return <PresetPage />;
     case "archive":
@@ -140,7 +140,7 @@ export default function App() {
               "body-font-zone min-w-0 flex-1 " + (p.id === page ? "block" : "hidden")
             }
           >
-            {renderPage(p.id, (id) => {
+            {renderPage(p.id, p.id === page, (id) => {
               worldbook.selectBook(id);
               setPage("worldbook");
             })}

@@ -49,9 +49,9 @@ export interface WorldBook {
   extra?: Record<string, unknown>;
 }
 
-export function newEntry(): WorldBookEntry {
+export function newEntry(id = genId()): WorldBookEntry {
   return {
-    id: genId(),
+    id,
     folderId: null,
     name: "",
     keys: [],

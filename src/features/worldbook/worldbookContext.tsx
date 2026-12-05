@@ -2,23 +2,21 @@ import {
   createContext,
   useCallback,
   useContext,
+  useLayoutEffect,
   useMemo,
   useRef,
   useState,
   type ReactNode,
 } from "react";
 import { useWorldBooks } from "./useWorldBook";
-import { newEntry, type WorldBookEntry } from "../../types/worldbook";
+import type { WorldBook } from "../../types/worldbook";
 import { normalizeWorldBook } from "./worldbookData";
-import { parseAiEntries, entryPatchFromAi } from "../../sillytavern/worldbook";
 import { confirmContext, prepareChatRequest, sendChatRequest, type ChatRequestOptions } from "../../ai/chat";
 import type { ContextBudget } from "../../ai/contextBudget";
 import type { UsageInfo } from "../../ai/sse";
-import {
-  getBasePrompt,
-  worldbookGenerateRules,
-  worldbookModifyRules,
-} from "../../ai/prompts";
+import { getBasePrompt, worldBookOperationRules } from "../../ai/prompts";
+import { normalizeWorldBookAuthoring, planWorldBookOperations, type WorldBookAuthoringOptions, type WorldBookPlan } from "./aiOperations";
+import { undoWorldBookOperations, type WorldBookUndo } from "./undoAiOperations";
 import { tryParseJsonObject } from "../../utils/json";
 import { useWorkspace } from "../../storage/workspaceContext";
 import type {
@@ -32,26 +30,21 @@ interface WorldBookCtx extends Omit<ReturnType<typeof useWorldBooks>, "setBooks"
   controller: ChatPanelController;
   modifyEntryContent(entryId: string, options: ChatRequestOptions): Promise<PrecisionEditResult>;
   undoDepth: number;
+  aiReview?: WorldBookReview;
+  aiResult: string;
+  confirmAiOperations(acknowledged: boolean): void;
+  closeAiReview(): void;
   undoLastAi(): void;
   restoreSnapshot(data: unknown): void;
 }
 
-interface EntryChange {
-  before: WorldBookEntry;
-  patch: Partial<WorldBookEntry>;
-}
-
-type AiUndo = { bookId: string } & (
-  { added: Set<string> } | { changes: Map<string, EntryChange> }
-);
-
-function undoEntryChange(entry: WorldBookEntry, { before, patch }: EntryChange): WorldBookEntry {
-  // 恢复 AI 改动的字段，同时保留之后的手动编辑、文件夹归属和显示顺序。
-  const keys = Object.keys(patch) as (keyof WorldBookEntry)[];
-  return {
-    ...entry,
-    ...Object.fromEntries(keys.filter((key) => entry[key] === patch[key]).map((key) => [key, before[key]])),
-  };
+export interface WorldBookReview {
+  request: WorldBook;
+  response: Record<string, unknown>;
+  options: WorldBookAuthoringOptions;
+  plan: WorldBookPlan;
+  notice?: string;
+  applied?: boolean;
 }
 
 const Ctx = createContext<WorldBookCtx | null>(null);
@@ -60,10 +53,24 @@ export function WorldBookProvider({ children }: { children: ReactNode }) {
   const { setBooks, updateBookById, ...wb } = useWorldBooks();
   const { activeBook } = wb;
   const [undoDepth, setUndoDepth] = useState(0);
-  const undoStackRef = useRef<AiUndo[]>([]);
-  const { customPrompts, pushSnapshot, removeLinksFor } = useWorkspace();
+  const undoStackRef = useRef<WorldBookUndo[]>([]);
+  const replacementVersions = useRef(new Map<string, number>());
+  const [aiReview, setAiReview] = useState<WorldBookReview>();
+  const [aiResult, setAiResult] = useState("");
+  const latestBooks = useRef(wb.books);
+  useLayoutEffect(() => { latestBooks.current = wb.books; }, [wb.books]);
+  const { customPrompts, settings, pushSnapshot, removeLinksFor } = useWorkspace();
+  const savedAuthoring = activeBook ? settings.worldBookAuthoring?.[activeBook.id] : undefined;
+  const activeVersion = activeBook ? replacementVersions.current.get(activeBook.id) : undefined;
 
-  const pushUndo = useCallback((undo: AiUndo) => {
+  const invalidateBookOperations = (bookId: string) => {
+    replacementVersions.current.set(bookId, (replacementVersions.current.get(bookId) ?? 0) + 1);
+    undoStackRef.current = undoStackRef.current.filter(({ before }) => before.id !== bookId);
+    setUndoDepth(undoStackRef.current.length);
+    setAiReview((review) => review?.request.id === bookId ? undefined : review);
+  };
+
+  const pushUndo = useCallback((undo: WorldBookUndo) => {
     undoStackRef.current.push(undo);
     if (undoStackRef.current.length > 20) undoStackRef.current.shift();
     setUndoDepth(undoStackRef.current.length);
@@ -73,83 +80,66 @@ export function WorldBookProvider({ children }: { children: ReactNode }) {
     const item = undoStackRef.current.pop();
     if (!item) return;
     setUndoDepth(undoStackRef.current.length);
-    updateBookById(item.bookId, (book) => ({
-      ...book,
-      entries: "added" in item
-        ? book.entries.filter((entry) => !item.added.has(entry.id))
-        : book.entries.map((entry) => {
-          const change = item.changes.get(entry.id);
-          return change ? undoEntryChange(entry, change) : entry;
-        }),
-    }));
+    updateBookById(item.before.id, (book) => undoWorldBookOperations(book, item));
+    setAiResult("已撤销上一组 AI 操作，后续手动修改优先保留。");
   };
 
-  const controller: ChatPanelController = useMemo(
-    () => ({
+  const controller: ChatPanelController = useMemo(() => {
+    const options = normalizeWorldBookAuthoring(savedAuthoring);
+    const base = getBasePrompt(customPrompts, "worldbook");
+    return {
       phase: activeBook && activeBook.entries.length > 0 ? "ready" : "design",
-      systemFor: (mode) => {
-        const base = getBasePrompt(customPrompts, "worldbook");
-        if (mode === "generate") return `${base}\n\n${worldbookGenerateRules()}`;
-        if (mode === "modify" && activeBook)
-          return `${base}\n\n${worldbookModifyRules()}`;
-        return base;
-      },
-      applyAiJson: (obj, mode) => {
+      systemFor: (mode) => activeBook && mode !== "chat"
+        ? base + "\n\n" + worldBookOperationRules(activeBook.id, options)
+        : base,
+      applyAiJson: (response) => {
         if (!activeBook) return { ok: false, message: "没有当前世界书，请先新建。" };
-        const { entries, unknown } = parseAiEntries(obj);
-        if (entries.length === 0)
-          return {
-            ok: false,
-            message: "AI 返回中没有条目" + (unknown.length ? `（忽略未知字段：${unknown.join("、")}）` : ""),
-          };
-
-        if (mode === "generate") {
-          const added = entries.map((raw) => ({ ...newEntry(), ...entryPatchFromAi(raw).patch }));
-          pushSnapshot(
-            "worldbook",
-            activeBook.id,
-            `「${activeBook.name.trim() || "未命名"}」生成前（${activeBook.entries.length} 条）`,
-            { targetId: activeBook.id, book: activeBook },
-            "auto",
-          );
-          pushUndo({ bookId: activeBook.id, added: new Set(added.map((entry) => entry.id)) });
-          updateBookById(activeBook.id, (book) => ({ ...book, entries: [...book.entries, ...added] }));
-          return { ok: true, message: `✓ 已生成并追加 ${added.length} 个条目` };
-        }
-
-        const missing: string[] = [];
-        const byId = new Map(activeBook.entries.map((entry) => [entry.id, entry]));
-        const changes = new Map<string, EntryChange>();
-        for (const raw of entries) {
-          const id = typeof raw.id === "string" ? raw.id : "";
-          const before = byId.get(id);
-          if (!before) {
-            missing.push(id || "?");
-            continue;
-          }
-          const { patch } = entryPatchFromAi(raw);
-          if (Object.keys(patch).length > 0) {
-            changes.set(id, { before, patch: { ...changes.get(id)?.patch, ...patch } });
-          }
-        }
-        if (changes.size === 0)
-          return {
-            ok: false,
-            message: `没有匹配到可修改的条目${missing.length ? `（未找到 id：${missing.join("、")}）` : ""}`,
-          };
-        pushUndo({ bookId: activeBook.id, changes });
-        updateBookById(activeBook.id, (book) => ({
-          ...book,
-          entries: book.entries.map((entry) => {
-            const change = changes.get(entry.id);
-            return change ? { ...entry, ...change.patch } : entry;
-          }),
-        }));
-        return { ok: true, message: `✓ 已更新 ${changes.size} 个条目${missing.length ? `（未找到 id：${missing.join("、")}）` : ""}` };
+        if (replacementVersions.current.get(activeBook.id) !== activeVersion)
+          return { ok: false, message: "目标世界书在请求期间已被替换，请重新生成计划。" };
+        const current = latestBooks.current?.find(({ id }) => id === activeBook.id);
+        if (!current) return { ok: false, message: "发送请求时选中的世界书已不存在，未写入。" };
+        const plan = planWorldBookOperations(response, activeBook, current, options);
+        setAiReview({ request: activeBook, response, options, plan });
+        return { ok: true, message: `已生成世界书操作计划（可应用 ${plan.valid} 项，失败 ${plan.failed} 项，无变化 ${plan.unchanged} 项）。请在世界书页查看。` };
       },
-    }),
-    [activeBook, customPrompts, pushSnapshot, pushUndo, updateBookById],
-  );
+    };
+  }, [activeBook, activeVersion, customPrompts, savedAuthoring]);
+
+  const closeAiReview = () => {
+    if (aiReview && !aiReview.applied) setAiResult(
+      aiReview.plan.valid ? "已关闭本组 AI 计划，未应用改动。" :
+        aiReview.plan.failed ? "全部操作失败，未改动世界书。" : "计划无变化，未改动世界书。",
+    );
+    setAiReview(undefined);
+  };
+
+  const confirmAiOperations = (acknowledged: boolean) => {
+    if (!aiReview || aiReview.applied || !aiReview.plan.valid) return;
+    const { request, response, options, plan } = aiReview;
+    if (!acknowledged && plan.rows.some((row) => row.status === "valid" && row.destructive)) return;
+    const current = latestBooks.current?.find(({ id }) => id === request.id);
+    if (!current) {
+      setAiReview(undefined);
+      setAiResult("目标世界书已删除，计划未应用。");
+      return;
+    }
+    if (current !== plan.before) {
+      setAiReview({
+        request, response, options,
+        plan: planWorldBookOperations(response, request, current, options),
+        notice: "世界书在预览后有改动，计划已重新验证，请再次确认。",
+      });
+      return;
+    }
+    pushSnapshot("worldbook", request.id, `「${current.name.trim() || "未命名"}」AI 操作前`,
+      { targetId: request.id, book: current }, "auto");
+    updateBookById(request.id, (book) => book === current ? plan.after : book);
+    pushUndo(plan);
+    setAiReview({ ...aiReview, applied: true });
+    setAiResult(plan.failed
+      ? `部分成功：应用 ${plan.valid} 项，失败 ${plan.failed} 项，无变化 ${plan.unchanged} 项。`
+      : `已应用 ${plan.valid} 项，无变化 ${plan.unchanged} 项。`);
+  };
 
   const modifyEntryContent = async (entryId: string, options: ChatRequestOptions): Promise<PrecisionEditResult> => {
     if (!activeBook) return { ok: false, message: "没有当前世界书。" };
@@ -164,12 +154,14 @@ export function WorldBookProvider({ children }: { children: ReactNode }) {
       const obj = tryParseJsonObject(text);
       if (!obj || typeof obj.content !== "string")
         return { ok: false, message: "AI 返回的数据格式不正确，未修改。", budget, usage };
+      const current = latestBooks.current?.find(({ id }) => id === activeBook.id);
+      const target = current?.entries.find(({ id }) => id === entryId);
+      if (!current || !target || target.content !== entry.content || replacementVersions.current.get(activeBook.id) !== activeVersion)
+        return { ok: false, message: "请求发出后目标条目已修改或删除，请重新执行。", budget, usage };
       const patch = { content: obj.content };
-      pushUndo({ bookId: activeBook.id, changes: new Map([[entryId, { before: entry, patch }]]) });
-      updateBookById(activeBook.id, (book) => ({
-        ...book,
-        entries: book.entries.map((item) => item.id === entryId ? { ...item, ...patch } : item),
-      }));
+      const after = { ...current, entries: current.entries.map((item) => item.id === entryId ? { ...item, ...patch } : item) };
+      pushUndo({ before: current, after });
+      updateBookById(activeBook.id, (book) => book === current ? after : book);
       return { ok: true, message: "✓ 已更新条目内容", budget, usage };
     } catch (e) {
       return { ok: false, message: e instanceof Error ? e.message : String(e), budget };
@@ -182,9 +174,18 @@ export function WorldBookProvider({ children }: { children: ReactNode }) {
     modifyEntryContent,
     undoDepth,
     undoLastAi,
+    aiReview,
+    aiResult,
+    confirmAiOperations,
+    closeAiReview,
+    importFromText: (text) => {
+      wb.importFromText(text);
+      if (activeBook) invalidateBookOperations(activeBook.id);
+    },
     removeActiveBook: () => {
       if (!activeBook) return;
       wb.removeActiveBook();
+      invalidateBookOperations(activeBook.id);
       removeLinksFor({ kind: "worldbook", id: activeBook.id });
     },
     restoreSnapshot: (data: unknown) => {
@@ -192,6 +193,7 @@ export function WorldBookProvider({ children }: { children: ReactNode }) {
       const targetId = snapshot?.targetId;
       if (!targetId || !snapshot.book) return;
       const restored = { ...normalizeWorldBook(snapshot.book), id: targetId };
+      invalidateBookOperations(targetId);
       setBooks((books) => {
         if (!books) return books;
         if (books.some((b) => b.id === targetId)) return books.map((b) => b.id === targetId ? restored : b);
