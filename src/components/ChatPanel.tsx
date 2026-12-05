@@ -16,7 +16,7 @@ import { importTextSources, isTauri } from "../utils/fileio";
 import { classifyRequestMessages, createAttachmentMessage } from "../features/chat/messageContent";
 import { useAuthoringSources } from "../features/chat/useAuthoringSources";
 import { normalizeWorldBookReferences, type ReferenceMode } from "../features/chat/worldBookReferences";
-import { buildAuthoringContext } from "../ai/authoringContext";
+import { buildAuthoringContext, worldBookInventory } from "../ai/authoringContext";
 import { prepareChatRequest } from "../ai/chat";
 import { ApiUsageDetails, ContextBudgetDetails } from "./ContextBudgetDetails";
 import { WorldBookReferencePicker } from "./WorldBookReferencePicker";
@@ -25,6 +25,8 @@ import { genId } from "../utils/id";
 import LoadingIndicator from "./LoadingIndicator";
 import { useCharacterCtx } from "../features/character/characterContext";
 import { useWorldBookCtx } from "../features/worldbook/worldbookContext";
+import { normalizeWorldBookAuthoring } from "../features/worldbook/aiOperations";
+import { WorldBookAuthoringDialog } from "../features/worldbook/WorldBookAuthoringDialog";
 import { usePresetCtx } from "../features/preset/presetContext";
 import type { PageMeta } from "../types";
 import type { ChatPanelController } from "../features/character/characterContext";
@@ -107,6 +109,7 @@ export default function ChatPanel({
     customPrompts,
     setCustomPrompt,
     settings,
+    updateSettings,
     theme,
     skills,
     setSkills,
@@ -160,6 +163,13 @@ export default function ChatPanel({
   const [workspaceOpen, setWorkspaceOpen] = useState(false);
   const [referencesOpen, setReferencesOpen] = useState(false);
   const { workspace, files: workspaceFiles, sources, activeBook, targetId } = useAuthoringSources(feature);
+  const [authoringOpen, setAuthoringOpen] = useState(false);
+  const [worldBookModes, setWorldBookModes] = useState(() => new Map<string, "chat" | "modify">());
+  const editingBook = feature === "worldbook" ? activeBook : null;
+  const awaitingPlan = feature === "worldbook" && Boolean(worldbookCtx.aiReview && !worldbookCtx.aiReview.applied);
+  const sendMode = (editingBook ? worldBookModes.get(editingBook.id) : undefined)
+    ?? (controller?.phase === "ready" ? "modify" : "chat");
+  const authoring = normalizeWorldBookAuthoring(editingBook ? settings.worldBookAuthoring?.[editingBook.id] : undefined);
   const targetKey = JSON.stringify([targetId ?? null]);
   const savedReferences = worldBookReferences?.[targetKey];
   const references = useMemo(() => normalizeWorldBookReferences(savedReferences), [savedReferences]);
@@ -294,13 +304,14 @@ export default function ChatPanel({
     window.setTimeout(() => setHighlightId(null), 1300);
   };
 
-  const buildSystem = useCallback((mode: "chat" | "generate" | "modify") => [
-    { category: "system" as const, text: controller?.systemFor(mode) ?? getBasePrompt(customPrompts, feature) },
-    ...buildAuthoringContext(sources, {
-      manual: references,
-      editable: mode === "modify" && feature === "worldbook" ? activeBook ?? undefined : undefined,
-    }),
-  ], [controller, customPrompts, feature, sources, references, activeBook]);
+  const buildSystem = useCallback((mode: "chat" | "generate" | "modify") => {
+    const editable = mode !== "chat" ? editingBook ?? undefined : undefined;
+    return [
+      { category: "system" as const, text: controller?.systemFor(mode) ?? getBasePrompt(customPrompts, feature) },
+      ...(editable ? [worldBookInventory(editable)] : []),
+      ...buildAuthoringContext(sources, { manual: references, editable, editableBodies: authoring.bodies }),
+    ];
+  }, [controller, customPrompts, feature, sources, references, editingBook, authoring.bodies]);
 
   const applyStructured = (raw: string, mode: "generate" | "modify"): FinalizeResult => {
     if (!controller) return { message: raw };
@@ -336,13 +347,13 @@ export default function ChatPanel({
   };
 
   const doSend = () => {
-    if (streaming) return;
+    if (streaming || awaitingPlan) return;
     const items = buildItems();
     if (items.length === 0) return;
     const sel = resolveSelection();
     if (!sel) return flashNotice("请先在顶部选择模型后再发送。");
     if (!checkWorkspace()) return;
-    const mode = controller?.phase === "ready" ? "modify" : "chat";
+    const mode = sendMode;
     const accepted = send(items, sel.profile, sel.model, {
       system: buildSystem(mode),
       effort,
@@ -356,44 +367,54 @@ export default function ChatPanel({
   };
 
   const doGenerate = () => {
-    if (streaming || !controller) return;
+    if (streaming || awaitingPlan || !controller) return;
     if (!checkWorkspace()) return;
     const sel = resolveSelection();
     if (!sel) return flashNotice("请先在顶部选择模型。");
-    if (!messages.length)
-      return flashNotice("先和 AI 聊聊你的设计想法，再点击正式生成。");
-    if (
-      controller.phase === "ready" &&
-      !window.confirm("重新生成会替换当前表单内容，是否继续？")
-    )
-      return;
+    const items = editingBook ? buildItems() : [];
+    if (!messages.length && !items.length)
+      return flashNotice("先输入创作要求，或与 AI 讨论设定。");
+    if (feature === "worldbook" && !editingBook) return flashNotice("请先新建世界书。");
+    if (feature !== "worldbook" && controller.phase === "ready" &&
+      !window.confirm("重新生成会替换当前表单内容，是否继续？")) return;
+    const options = {
+      system: buildSystem("generate"), effort,
+      finalize: (raw: string) => applyStructured(raw, "generate"),
+    };
     userToggledRef.current.clear();
-    runFromHistory(sel.profile, sel.model, {
-      system: buildSystem("generate"),
+    const accepted = items.length
+      ? send(items, sel.profile, sel.model, options)
+      : runFromHistory(sel.profile, sel.model, options);
+    if (!accepted) return;
+    if (editingBook) setWorldBookModes((previous) => new Map(previous).set(editingBook.id, "modify"));
+    if (items.length) {
+      setInput("");
+      setAttachments([]);
+    }
+  };
+
+  const retryOptions = () => {
+    const mode = editingBook ? sendMode : "chat";
+    return {
       effort,
-      finalize: (raw) => applyStructured(raw, "generate"),
-    });
+      system: buildSystem(mode),
+      finalize: mode === "modify" && controller ? (raw: string) => applyStructured(raw, mode) : undefined,
+    };
   };
 
   const doRegenerate = () => {
     const sel = resolveSelection();
-    if (!sel || !checkWorkspace()) return;
+    if (!sel || awaitingPlan || !checkWorkspace()) return;
     userToggledRef.current.clear();
-    regenerate(sel.profile, sel.model, {
-      effort,
-      system: buildSystem("chat"),
-    });
+    regenerate(sel.profile, sel.model, retryOptions());
   };
 
   const doEditResend = () => {
-    if (editingIndex === null) return;
+    if (editingIndex === null || awaitingPlan) return;
     const sel = resolveSelection();
     if (!sel) return flashNotice("请先在顶部选择模型。");
     if (!checkWorkspace()) return;
-    if (editResend(editingIndex, editingText, sel.profile, sel.model, {
-      effort,
-      system: buildSystem("chat"),
-    })) {
+    if (editResend(editingIndex, editingText, sel.profile, sel.model, retryOptions())) {
       setEditingIndex(null);
       setEditingText("");
     }
@@ -464,13 +485,13 @@ export default function ChatPanel({
   const ctxBudget = useMemo(() => ctxOpen && !streaming && !workspaceIssue && selProfile ? prepareChatRequest({
     ...selProfile,
     effort,
-    system: buildSystem(controller?.phase === "ready" ? "modify" : "chat"),
+    system: buildSystem(sendMode),
     messages: classifyRequestMessages([
       ...deferredMessages,
       ...(deferredInput.trim() ? [{ role: "user" as const, content: deferredInput.trim() }] : []),
       ...deferredAttachments.map((attachment) => createAttachmentMessage(attachment.id, attachment.name, attachment.content)),
     ], deferredMessages.length),
-  }).budget : undefined, [ctxOpen, streaming, workspaceIssue, selProfile, effort, buildSystem, controller?.phase, deferredMessages, deferredInput, deferredAttachments]);
+  }).budget : undefined, [ctxOpen, streaming, workspaceIssue, selProfile, effort, buildSystem, sendMode, deferredMessages, deferredInput, deferredAttachments]);
   const gaugeBudget = ctxBudget ?? lastReply?.contextEstimate;
   const ctxPct = gaugeBudget ? (gaugeBudget.input + gaugeBudget.outputReserve) / gaugeBudget.window : 0;
 
@@ -618,7 +639,8 @@ export default function ChatPanel({
             {streaming ? (
               <span className="text-accent">生成中…</span>
             ) : (
-              <>状态：{controller?.phase === "ready" ? "已生成 · 聊天即修改" : "设计中"}</>
+              <>{feature === "worldbook" ? (awaitingPlan ? "待确认" : sendMode === "modify" ? "增量创作" : "讨论")
+                : controller?.phase === "ready" ? "已生成 · 聊天即修改" : "设计中"}</>
             )}
           </span>
           {undo && (
@@ -1217,6 +1239,22 @@ export default function ChatPanel({
             </div>
           </div>
 
+          {editingBook && (
+            <div className="flex flex-wrap items-center gap-2">
+              <select className="input w-auto text-xs" aria-label="世界书聊天模式" value={sendMode}
+                onChange={(event) => {
+                  const mode = event.target.value === "modify" ? "modify" : "chat";
+                  setWorldBookModes((previous) => new Map(previous).set(editingBook.id, mode));
+                }}>
+                <option value="chat">讨论设定</option>
+                <option value="modify">提出增量操作</option>
+              </select>
+              <button className="btn" onClick={() => setAuthoringOpen(true)}>创作选项</button>
+            </div>
+          )}
+          {editingBook && authoringOpen && <WorldBookAuthoringDialog book={editingBook} value={authoring}
+            update={(value) => updateSettings({ worldBookAuthoring: { ...settings.worldBookAuthoring, [editingBook.id]: value } })}
+            close={() => setAuthoringOpen(false)} />}
           <textarea
             value={input}
             onChange={(e) => setInput(e.target.value)}
@@ -1241,13 +1279,13 @@ export default function ChatPanel({
               清空对话
             </button>
             {controller && (
-              <button className="btn" onClick={doGenerate} disabled={streaming}>
-                {controller.phase === "ready" ? "重新生成全部" : "正式生成"}
+              <button className="btn" onClick={doGenerate} disabled={streaming || awaitingPlan}>
+                {feature === "worldbook" ? "生成操作计划" : controller.phase === "ready" ? "重新生成全部" : "正式生成"}
               </button>
             )}
             <button
               className="btn"
-              disabled={streaming || !messages.some((m) => m.role === "assistant")}
+              disabled={streaming || awaitingPlan || !messages.some((m) => m.role === "assistant")}
               onClick={doRegenerate}
               title="重新生成最后一次回复"
             >
@@ -1282,7 +1320,7 @@ export default function ChatPanel({
                 ⏹ 停止生成
               </button>
             ) : (
-              <button className="btn btn-primary" onClick={doSend}>
+              <button className="btn btn-primary" onClick={doSend} disabled={awaitingPlan}>
                 发送
               </button>
             )}

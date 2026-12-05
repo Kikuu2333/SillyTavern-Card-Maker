@@ -2,6 +2,7 @@ import { isTauri } from "../utils/fileio";
 import type { ApiProfile, FeatureKey } from "../ai/types";
 import type { LinkInjection, PrecisionReferences } from "../ai/authoringContext";
 import type { WorldBookReferences } from "../features/chat/worldBookReferences";
+import type { WorldBookAuthoringOptions } from "../features/worldbook/aiOperations";
 
 /**
  * 工作区持久化：当前编辑内容、API Profile、各功能选用的模型等。
@@ -128,6 +129,7 @@ export const WINDOW_SIZES: Record<WindowSizeId, { w: number; h: number; label: s
 };
 
 export interface AppSettings {
+  worldBookAuthoring?: Record<string, WorldBookAuthoringOptions>;
   linkInjection?: LinkInjection;
   theme?: ThemeId;
   loadingEffect?: LoadingEffect;

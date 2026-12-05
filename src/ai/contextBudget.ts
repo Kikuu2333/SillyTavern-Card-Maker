@@ -9,6 +9,7 @@ export const CONTEXT_LABELS = {
   manual: "手动世界书参考",
   target: "精准修改目标",
   precision: "精准修改参考",
+  structure: "世界书目录与条目标识",
   history: "聊天历史",
   input: "当前用户输入",
   other: "其他（编辑内容、消息格式等）",

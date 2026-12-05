@@ -1,4 +1,5 @@
 import { useMemo, useRef, useState, type DragEvent } from "react";
+import { WorldBookReviewDialog } from "../features/worldbook/WorldBookReviewDialog";
 import { WorldBookPrecisionEditor } from "../features/worldbook/WorldBookPrecisionEditor";
 import LinkPanel from "../components/LinkPanel";
 import { indexWorldBook } from "../features/worldbook/folders";
@@ -25,7 +26,7 @@ function bookLabel(book: WorldBook, i: number) {
   return book.name.trim() || `未命名世界书 ${i + 1}`;
 }
 
-export default function WorldBookPage() {
+export default function WorldBookPage({ visible }: { visible: boolean }) {
   const wb = useWorldBookCtx();
   const [fileOpen, setFileOpen] = useState(false);
   const [batchSelection, setBatchSelection] = useState<Set<string>>();
@@ -66,6 +67,9 @@ export default function WorldBookPage() {
 
   return (
     <div className="flex h-full min-h-0 flex-col">
+      {wb.aiResult && <p className="border-b border-border px-4 py-2 text-xs text-muted" role="status">{wb.aiResult}</p>}
+      {visible && wb.aiReview && <WorldBookReviewDialog review={wb.aiReview}
+        confirm={wb.confirmAiOperations} close={wb.closeAiReview} />}
       {error && <div role="alert" className="border-b border-border bg-danger/10 px-4 py-2 text-xs text-danger">{error}</div>}
       {wb.saveError && (
         <div role="alert" className="flex items-center gap-2 border-b border-border bg-danger/10 px-4 py-2 text-xs text-danger">
