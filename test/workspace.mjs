@@ -98,6 +98,7 @@ test("new attachment history and each provider request contain the complete sele
     for (const type of ["openai", "anthropic", "gemini"]) {
       let body;
       globalThis.window = {
+        confirm: () => true,
         fetch: async (_url, init) => {
           body = JSON.parse(init.body);
           return new Response("", { status: 413, statusText: "Payload Too Large" });

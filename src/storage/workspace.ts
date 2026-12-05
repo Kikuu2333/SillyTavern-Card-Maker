@@ -1,5 +1,7 @@
 import { isTauri } from "../utils/fileio";
 import type { ApiProfile, FeatureKey } from "../ai/types";
+import type { LinkInjection, PrecisionReferences } from "../ai/authoringContext";
+import type { WorldBookReferences } from "../features/chat/worldBookReferences";
 
 /**
  * 工作区持久化：当前编辑内容、API Profile、各功能选用的模型等。
@@ -114,6 +116,7 @@ export interface ChatSession {
   title: string;
   updatedAt: number;
   messages: unknown[];
+  worldBookReferences?: Record<string, WorldBookReferences>;
 }
 
 export type WindowSizeId = "1080p" | "2k" | "4k";
@@ -125,6 +128,7 @@ export const WINDOW_SIZES: Record<WindowSizeId, { w: number; h: number; label: s
 };
 
 export interface AppSettings {
+  linkInjection?: LinkInjection;
   theme?: ThemeId;
   loadingEffect?: LoadingEffect;
   /** 深度思考默认展开（默认 true） */
@@ -173,6 +177,8 @@ export interface Workspace {
   skills?: Skill[];
   /** 每个聊天启用的 skill id */
   activeSkills?: Partial<Record<FeatureKey, string[]>>;
+  /** 精准修改的参考模式与选取，按当前编辑的世界书 ID 保存。 */
+  precisionReferences?: Record<string, PrecisionReferences>;
   /** 跨页面联动绑定 */
   links?: Link[];
   /** 各聊天独立思考强度 */

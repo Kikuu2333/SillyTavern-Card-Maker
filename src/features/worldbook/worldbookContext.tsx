@@ -11,10 +11,11 @@ import { useWorldBooks } from "./useWorldBook";
 import { newEntry, type WorldBookEntry } from "../../types/worldbook";
 import { normalizeWorldBook } from "./worldbookData";
 import { parseAiEntries, entryPatchFromAi } from "../../sillytavern/worldbook";
-import { chatStream } from "../../ai/chat";
+import { confirmContext, prepareChatRequest, sendChatRequest, type ChatRequestOptions } from "../../ai/chat";
+import type { ContextBudget } from "../../ai/contextBudget";
+import type { UsageInfo } from "../../ai/sse";
 import {
   getBasePrompt,
-  worldbookEntryModifyPrompt,
   worldbookGenerateRules,
   worldbookModifyRules,
 } from "../../ai/prompts";
@@ -25,9 +26,11 @@ import type {
   ChatPanelController,
 } from "../character/characterContext";
 
+export type PrecisionEditResult = ApplyResult & { budget?: ContextBudget; usage?: UsageInfo; cancelled?: boolean };
+
 interface WorldBookCtx extends Omit<ReturnType<typeof useWorldBooks>, "setBooks" | "updateBookById"> {
   controller: ChatPanelController;
-  modifyEntryContent(entryId: string, instruction: string): Promise<ApplyResult>;
+  modifyEntryContent(entryId: string, options: ChatRequestOptions): Promise<PrecisionEditResult>;
   undoDepth: number;
   undoLastAi(): void;
   restoreSnapshot(data: unknown): void;
@@ -58,7 +61,7 @@ export function WorldBookProvider({ children }: { children: ReactNode }) {
   const { activeBook } = wb;
   const [undoDepth, setUndoDepth] = useState(0);
   const undoStackRef = useRef<AiUndo[]>([]);
-  const { activeProfileId, apiProfiles, customPrompts, pushSnapshot, removeLinksFor } = useWorkspace();
+  const { customPrompts, pushSnapshot, removeLinksFor } = useWorkspace();
 
   const pushUndo = useCallback((undo: AiUndo) => {
     undoStackRef.current.push(undo);
@@ -88,7 +91,7 @@ export function WorldBookProvider({ children }: { children: ReactNode }) {
         const base = getBasePrompt(customPrompts, "worldbook");
         if (mode === "generate") return `${base}\n\n${worldbookGenerateRules()}`;
         if (mode === "modify" && activeBook)
-          return `${base}\n\n${worldbookModifyRules(activeBook)}`;
+          return `${base}\n\n${worldbookModifyRules()}`;
         return base;
       },
       applyAiJson: (obj, mode) => {
@@ -148,33 +151,28 @@ export function WorldBookProvider({ children }: { children: ReactNode }) {
     [activeBook, customPrompts, pushSnapshot, pushUndo, updateBookById],
   );
 
-  const modifyEntryContent = async (entryId: string, instruction: string): Promise<ApplyResult> => {
+  const modifyEntryContent = async (entryId: string, options: ChatRequestOptions): Promise<PrecisionEditResult> => {
     if (!activeBook) return { ok: false, message: "没有当前世界书。" };
-    const entry = activeBook.entries.find((e) => e.id === entryId);
+    const entry = activeBook.entries.find((item) => item.id === entryId);
     if (!entry) return { ok: false, message: "条目不存在。" };
-    const sel = activeProfileId("worldbook") ?? "";
-    const [pid, model] = sel.split("::");
-    const profile = apiProfiles.find((p) => p.id === pid);
-    if (!profile || !model) return { ok: false, message: "请先在左侧选择模型。" };
 
-    const { system, user } = worldbookEntryModifyPrompt(activeBook, entry, instruction);
+    const request = prepareChatRequest(options);
+    const { budget } = request;
+    if (!confirmContext(budget)) return { ok: false, cancelled: true, message: "已取消发送，可调整上下文后重试。", budget };
     try {
-      const rawRes = await chatStream({
-        profile,
-        model,
-        system,
-        messages: [{ role: "user", content: user }],
-        onDelta: () => {},
-      });
-      const obj = tryParseJsonObject(rawRes.text);
-      if (!obj || typeof (obj as Record<string, unknown>).content !== "string")
-        return { ok: false, message: "AI 返回的数据格式不正确，未修改。" };
-      const patch = { content: (obj as { content: string }).content };
+      const { text, usage } = await sendChatRequest(request, { onDelta: () => {} });
+      const obj = tryParseJsonObject(text);
+      if (!obj || typeof obj.content !== "string")
+        return { ok: false, message: "AI 返回的数据格式不正确，未修改。", budget, usage };
+      const patch = { content: obj.content };
       pushUndo({ bookId: activeBook.id, changes: new Map([[entryId, { before: entry, patch }]]) });
-      wb.updateEntry(entryId, patch);
-      return { ok: true, message: "✓ 已更新条目内容" };
+      updateBookById(activeBook.id, (book) => ({
+        ...book,
+        entries: book.entries.map((item) => item.id === entryId ? { ...item, ...patch } : item),
+      }));
+      return { ok: true, message: "✓ 已更新条目内容", budget, usage };
     } catch (e) {
-      return { ok: false, message: e instanceof Error ? e.message : String(e) };
+      return { ok: false, message: e instanceof Error ? e.message : String(e), budget };
     }
   };
 

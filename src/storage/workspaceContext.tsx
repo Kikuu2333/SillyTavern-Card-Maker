@@ -9,6 +9,7 @@ import {
 import { loadWorkspace, updateWorkspace, WINDOW_SIZES, type AppSettings, type FontConfig, type Link, type LinkRef, type Skill, type SnapshotEntry, type ThemeId, type WindowSizeId, type WorkspaceConfig } from "./workspace";
 import { isTauri } from "../utils/fileio";
 import { normalizeApiProfiles, type ApiProfile, type FeatureKey, type ReasoningEffort } from "../ai/types";
+import type { PrecisionReferences } from "../ai/authoringContext";
 import { genId } from "../utils/id";
 
 /**
@@ -36,6 +37,8 @@ interface WorkspaceCtx {
   activeSkillIds: (feature: FeatureKey) => string[];
   toggleSkill: (feature: FeatureKey, skillId: string) => void;
   links: Link[];
+  precisionReferences: Record<string, PrecisionReferences>;
+  setPrecisionReferences: (bookId: string, value: PrecisionReferences) => void;
   /** 绑定/解绑两个对象（同类不可绑定） */
   toggleLink: (a: LinkRef, b: LinkRef) => void;
   isLinked: (a: LinkRef, b: LinkRef) => boolean;
@@ -62,6 +65,7 @@ interface WorkspaceCtx {
 
 
 const Ctx = createContext<WorkspaceCtx | null>(null);
+const NO_ACTIVE_SKILLS: string[] = [];
 
 const THEME_CLASSES = [
   "light",
@@ -125,6 +129,13 @@ export function WorkspaceProvider({ children }: { children: ReactNode }) {
   const [activeSkills, setActiveSkills] = useState<
     Partial<Record<FeatureKey, string[]>>
   >({});
+  const [precisionReferences, setPrecisionState] = useState<Record<string, PrecisionReferences>>({});
+  const setPrecisionReferences = async (bookId: string, value: PrecisionReferences) => {
+    const ws = await loadWorkspace();
+    const next = { ...ws.precisionReferences, [bookId]: value };
+    setPrecisionState(next);
+    void updateWorkspace({ precisionReferences: next });
+  };
   const [links, setLinksState] = useState<Link[]>([]);
   const [efforts, setEfforts] = useState<Partial<Record<FeatureKey, ReasoningEffort>>>(
     {},
@@ -152,6 +163,7 @@ export function WorkspaceProvider({ children }: { children: ReactNode }) {
       setTheme(saved);
       applyThemeClass(saved);
       setSettings(ws.settings ?? {});
+      setPrecisionState(ws.precisionReferences ?? {});
       // 启动时应用窗口尺寸（默认 1080p）
       const size = ws.settings?.windowSize ?? "1080p";
       if (isTauri()) void applyWindowSize(size);
@@ -241,7 +253,7 @@ export function WorkspaceProvider({ children }: { children: ReactNode }) {
     void updateWorkspace({ skills: next });
   };
 
-  const activeSkillIds = (feature: FeatureKey) => activeSkills[feature] ?? [];
+  const activeSkillIds = (feature: FeatureKey) => activeSkills[feature] ?? NO_ACTIVE_SKILLS;
 
   const toggleSkill = (feature: FeatureKey, skillId: string) => {
     setActiveSkills((prev) => {
@@ -398,6 +410,8 @@ export function WorkspaceProvider({ children }: { children: ReactNode }) {
         activeSkillIds,
         toggleSkill,
         links,
+        precisionReferences,
+        setPrecisionReferences,
         toggleLink,
         isLinked,
         removeLinksFor,

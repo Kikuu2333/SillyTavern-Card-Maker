@@ -1,17 +1,17 @@
-import { toRequestMessages } from "./messageContent";
+import { classifyRequestMessages } from "./messageContent";
 import { useEffect, useRef, useState } from "react";
 import { loadWorkspace, updateWorkspace, type ChatSession } from "../../storage/workspace";
-import { chatStream, type ChatTurn } from "../../ai/chat";
+import { confirmContext, prepareChatRequest, sendChatRequest, type ChatTurn, type PreparedChatRequest } from "../../ai/chat";
+import type { ContextBudget, ContextPart } from "../../ai/contextBudget";
+import type { UsageInfo } from "../../ai/sse";
+import type { WorldBookReferences } from "./worldBookReferences";
 import { getBasePrompt } from "../../ai/prompts";
 import type { ApiProfile, FeatureKey, ReasoningEffort } from "../../ai/types";
 import { useWorkspace } from "../../storage/workspaceContext";
 import { genId } from "../../utils/id";
 
 /** 单条消息的 token / 性能数据（API 返回的 usage + 生命周期计时） */
-export interface MsgUsage {
-  prompt?: number;
-  completion?: number;
-  cached?: number;
+export interface MsgUsage extends UsageInfo {
   /** 首字延迟 ms */
   firstMs?: number;
   /** 总耗时 ms */
@@ -27,6 +27,7 @@ export interface ChatMessage extends ChatTurn {
   error?: boolean;
   /** token / 性能信息 */
   usage?: MsgUsage;
+  contextEstimate?: ContextBudget;
   /** file = 附件独立气泡：content 为文件名（显示用，过长前端截断），contentData 为文本内容 */
   type?: "file";
   contentData?: string;
@@ -44,12 +45,14 @@ export interface FinalizeResult {
 }
 
 export interface SendOptions {
-  system?: string;
+  system?: string | ContextPart[];
   /** 流式完成后：解析并应用结果，返回替换占位气泡的最终文本 */
   finalize?: (raw: string) => FinalizeResult;
   /** 思考强度 */
   effort?: ReasoningEffort;
 }
+
+const EMPTY_MESSAGES: ChatMessage[] = [];
 
 /**
  * 各功能独立的会话化聊天：多会话（标题侧栏）、流式正文+思考、
@@ -63,6 +66,7 @@ export function useChat(feature: FeatureKey) {
   const [streaming, setStreaming] = useState(false);
   const abortRef = useRef<AbortController | null>(null);
   const loadedRef = useRef(false);
+  const referencesChanged = useRef(false);
   const timerRef = useRef<number | undefined>(undefined);
 
   useEffect(() => {
@@ -103,7 +107,7 @@ export function useChat(feature: FeatureKey) {
   useEffect(() => {
     if (!loadedRef.current || sessions === null) return;
     window.clearTimeout(timerRef.current);
-    timerRef.current = window.setTimeout(() => {
+    const persist = () => {
       void loadWorkspace().then((ws) => {
         const all = ws.chatSessions ?? {};
         let failed = false;
@@ -114,13 +118,19 @@ export function useChat(feature: FeatureKey) {
           setSaveError(`保存聊天记录失败（请检查可用存储空间）：${String(error)}`);
         }).then(() => { if (!failed) setSaveError(""); });
       });
-    }, 500);
+    };
+    if (referencesChanged.current) {
+      referencesChanged.current = false;
+      persist();
+    } else {
+      timerRef.current = window.setTimeout(persist, 500);
+    }
     return () => window.clearTimeout(timerRef.current);
   }, [sessions, activeId, feature]);
 
   const activeSession =
     sessions?.find((s) => s.id === activeId) ?? sessions?.[0] ?? null;
-  const messages = (activeSession?.messages ?? []) as ChatMessage[];
+  const messages = (activeSession?.messages ?? EMPTY_MESSAGES) as ChatMessage[];
 
   const patchSession = (id: string | undefined, fn: (s: ChatSession) => ChatSession) =>
     setSessions((prev) => {
@@ -130,8 +140,7 @@ export function useChat(feature: FeatureKey) {
 
   const run = async (
     displayHistory: ChatMessage[],
-    profile: ApiProfile,
-    model: string,
+    request: PreparedChatRequest,
     opts?: SendOptions,
   ) => {
     // 无会话时自动创建（标题取首条 user 消息）
@@ -183,11 +192,12 @@ export function useChat(feature: FeatureKey) {
       patchActive((s) => {
         const msgs = s.messages as ChatMessage[];
         if (!msgs.length || msgs[msgs.length - 1].role !== "assistant") return s;
+        const last = msgs[msgs.length - 1];
         return {
           ...s,
           messages: [
             ...msgs.slice(0, -1),
-            { role: "assistant", content: result.message, error: result.error },
+            { ...last, content: result.message, error: result.error },
           ],
         };
       });
@@ -196,13 +206,11 @@ export function useChat(feature: FeatureKey) {
     const withIds = displayHistory.map((m) => (m.id ? m : { ...m, id: genId() }));
     patchActive((s) => ({
       ...s,
-      messages: [...withIds, { role: "assistant" as const, id: genId(), content: "" }],
+      messages: [...withIds, { role: "assistant" as const, id: genId(), content: "", contextEstimate: request.budget }],
     }));
     setStreaming(true);
     const controller = new AbortController();
     abortRef.current = controller;
-
-    // 附件气泡在请求时替换为注入内容的文本（显示历史保留原样）
 
     // 计时：思考 = 首个 reasoning 到首个正文；首字 = 请求到首个正文；总 = 整次请求
     const startedAt = performance.now();
@@ -211,13 +219,8 @@ export function useChat(feature: FeatureKey) {
     let firstTokenAt: number | null = null;
 
     try {
-      const res = await chatStream({
-        profile,
-        model,
-        system: opts?.system ?? getBasePrompt(customPrompts, feature),
-        messages: toRequestMessages(withIds),
+      const res = await sendChatRequest(request, {
         signal: controller.signal,
-        effort: opts?.effort,
         onDelta: (d) => {
           if (firstTokenAt === null) firstTokenAt = performance.now();
           if (thinkingStart !== null && thinkingMs === null)
@@ -236,9 +239,7 @@ export function useChat(feature: FeatureKey) {
         firstTokenAt !== null ? elapsed - (firstTokenAt - startedAt) : undefined;
       const usage: MsgUsage | undefined = u
         ? {
-            prompt: u.prompt,
-            completion: u.completion,
-            cached: u.cached,
+            ...u,
             firstMs,
             totalMs: elapsed,
             tps:
@@ -301,6 +302,22 @@ export function useChat(feature: FeatureKey) {
     }
   };
 
+  const submit = (
+    history: ChatMessage[], currentStart: number, profile: ApiProfile, model: string, opts?: SendOptions,
+  ) => {
+    if (abortRef.current || sessions === null || history.length === 0) return false;
+    const request = prepareChatRequest({
+      profile,
+      model,
+      system: opts?.system ?? getBasePrompt(customPrompts, feature),
+      messages: classifyRequestMessages(history, currentStart),
+      effort: opts?.effort,
+    });
+    if (!confirmContext(request.budget)) return false;
+    void run(history, request, opts);
+    return true;
+  };
+
   /** 追加新消息（文字 + 文件气泡）并发送 */
   const send = (
     newItems: ChatMessage[],
@@ -308,8 +325,7 @@ export function useChat(feature: FeatureKey) {
     model: string,
     opts?: SendOptions,
   ) => {
-    if (newItems.length === 0 || streaming || sessions === null) return;
-    void run([...messages, ...newItems], profile, model, opts);
+    return newItems.length > 0 && submit([...messages, ...newItems], messages.length, profile, model, opts);
   };
 
   /** 基于现有历史发起结构化请求（正式生成等，不追加新 user 消息） */
@@ -318,17 +334,17 @@ export function useChat(feature: FeatureKey) {
     model: string,
     opts: SendOptions,
   ) => {
-    if (streaming || sessions === null) return;
-    if (messages.length === 0) return;
-    void run(messages, profile, model, opts);
+    return submit(messages, messages.length, profile, model, opts);
   };
 
   const regenerate = (profile: ApiProfile, model: string, opts?: SendOptions) => {
-    if (streaming || messages.length === 0) return;
+    if (streaming || messages.length === 0) return false;
     let end = messages.length;
     while (end > 0 && messages[end - 1].role === "assistant") end--;
-    if (end === 0) return;
-    void run(messages.slice(0, end), profile, model, opts);
+    if (end === 0) return false;
+    let start = end;
+    while (start > 0 && messages[start - 1].role === "user") start--;
+    return submit(messages.slice(0, end), start, profile, model, opts);
   };
 
   /** 编辑某条 user 消息并从此处重发 */
@@ -340,12 +356,14 @@ export function useChat(feature: FeatureKey) {
     opts?: SendOptions,
   ) => {
     const content = newText.trim();
-    if (!content || streaming) return;
-    if (index < 0 || index >= messages.length || messages[index].role !== "user") return;
+    if (!content || streaming) return false;
+    if (index < 0 || index >= messages.length || messages[index].role !== "user" || messages[index].type === "file") return false;
+    let end = index + 1;
+    while (messages[end]?.type === "file") end++;
     const history = messages
-      .slice(0, index + 1)
+      .slice(0, end)
       .map((m, i) => (i === index ? { role: "user" as const, content } : m));
-    void run(history, profile, model, opts);
+    return submit(history, index, profile, model, opts);
   };
 
   const stop = () => abortRef.current?.abort();
@@ -360,6 +378,24 @@ export function useChat(feature: FeatureKey) {
     setSessions((prev) => [s, ...(prev ?? [])]);
     setActiveId(s.id);
     return s.id;
+  };
+
+  const setWorldBookReferences = (targetKey: string, selection: WorldBookReferences) => {
+    if (sessions === null) return;
+    referencesChanged.current = true;
+    if (activeSession) {
+      patchSession(activeSession.id, (session) => ({
+        ...session,
+        worldBookReferences: { ...session.worldBookReferences, [targetKey]: selection },
+      }));
+    } else {
+      const session: ChatSession = {
+        id: genId(), title: "新对话", updatedAt: Date.now(), messages: [],
+        worldBookReferences: { [targetKey]: selection },
+      };
+      setSessions([session]);
+      setActiveId(session.id);
+    }
   };
 
   const selectSession = (id: string) => {
@@ -380,6 +416,8 @@ export function useChat(feature: FeatureKey) {
     sessions,
     saveError,
     activeSessionId: activeSession?.id ?? null,
+    worldBookReferences: activeSession?.worldBookReferences,
+    setWorldBookReferences,
     messages,
     streaming,
     send,

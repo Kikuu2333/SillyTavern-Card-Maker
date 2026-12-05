@@ -2,7 +2,7 @@ import { useEffect, useRef, useState } from "react";
 import { useWorkspace } from "../storage/workspaceContext";
 import { loadWorkspace, updateWorkspace } from "../storage/workspace";
 import { importTextFile, exportTextFile } from "../utils/fileio";
-import { chatStream } from "../ai/chat";
+import { chatStream, ContextSendCancelled } from "../ai/chat";
 import { tryParseJson } from "../utils/json";
 
 type CheckState =
@@ -130,7 +130,6 @@ export default function JsonPage() {
     const sel = resolveModel();
     if (!sel) return flash("请先在左侧选择模型。");
     setExplaining(true);
-    setExplanation("");
     const controller = new AbortController();
     abortRef.current = controller;
     try {
@@ -140,7 +139,7 @@ export default function JsonPage() {
         model: sel.model,
         system:
           "你是 SillyTavern JSON 配置分析助手。用户给你一段 JSON，请说明它是什么（角色卡/世界书/预设/Regex/其他）、主要结构和关键内容。无法识别就直说，不要硬猜。用中文，简洁清晰。",
-        messages: [{ role: "user", content: text }],
+        messages: [{ role: "user", content: [{ category: "other", text }] }],
         signal: controller.signal,
         onDelta: (d) => {
           acc += d;
@@ -149,7 +148,9 @@ export default function JsonPage() {
       });
     } catch (e) {
       const aborted = e instanceof DOMException && e.name === "AbortError";
-      setExplanation((prev) => prev || (aborted ? "（已停止）" : String(e)));
+      if (!(e instanceof ContextSendCancelled)) {
+        setExplanation((prev) => aborted ? prev || "（已停止）" : String(e));
+      }
     } finally {
       setExplaining(false);
       abortRef.current = null;
@@ -168,7 +169,10 @@ export default function JsonPage() {
         system:
           "你是 JSON 编辑助手。用户给你当前 JSON 和修改要求，返回修改后的完整 JSON。只返回 JSON 本身，不要解释或 Markdown 代码块。保持未提及的内容原样。",
         messages: [
-          { role: "user", content: `当前 JSON：\n${text}\n\n修改要求：${modifyInput.trim()}` },
+          { role: "user", content: [
+            { category: "target", text: `当前 JSON：\n${text}` },
+            { category: "input", text: `\n\n修改要求：${modifyInput.trim()}` },
+          ] },
         ],
         onDelta: () => {},
       });

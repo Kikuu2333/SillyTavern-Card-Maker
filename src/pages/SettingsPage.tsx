@@ -11,11 +11,13 @@ import {
 import { listProfileModels, testProfileConnection } from "../ai/provider";
 import LoadingIndicator from "../components/LoadingIndicator";
 import JsonPage from "./JsonPage";
+import LinkInjectionSettings from "../components/LinkInjectionSettings";
 
-type Section = "api" | "interface" | "json" | "about";
+type Section = "api" | "context" | "interface" | "json" | "about";
 
 const SECTIONS: { id: Section; title: string; desc: string }[] = [
   { id: "api", title: "API 配置", desc: "API Profile 与模型管理" },
+  { id: "context", title: "AI 上下文", desc: "自动联动注入设置" },
   { id: "interface", title: "界面与字体", desc: "主题、字体、等待特效" },
   { id: "json", title: "JSON 工具", desc: "编辑 / 格式化 / AI 处理" },
   { id: "about", title: "关于", desc: "版本与数据位置" },
@@ -53,6 +55,7 @@ export default function SettingsPage() {
         ) : (
           <div className="h-full overflow-y-auto">
             {section === "api" && <ApiSection />}
+            {section === "context" && <LinkInjectionSettings />}
             {section === "interface" && <InterfaceSection />}
             {section === "about" && <AboutSection />}
           </div>
@@ -377,7 +380,7 @@ function ProfileCard({
         </div>
 
         <label className="block">
-          <span className="label">上下文长度 Token（上下文容量显示用，默认 128K）</span>
+          <span className="label">上下文长度 Token（容量预检，默认 128,000）</span>
           <input
             className="input"
             type="number"
@@ -410,7 +413,7 @@ function ProfileCard({
             />
           </label>
           <label className="block">
-            <span className="label">Max Tokens（可留空）</span>
+            <span className="label">Max Tokens（留空时按 4,096 预留）</span>
             <input
               className="input"
               type="number"
