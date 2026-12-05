@@ -1,4 +1,4 @@
-import type { ChatTurn } from "../../ai/chat";
+import type { ChatRequestOptions, ChatTurn } from "../../ai/chat";
 import type { ChatMessage } from "./useChat";
 
 export function createAttachmentMessage(id: string, name: string, text: string): ChatMessage {
@@ -15,4 +15,18 @@ export function toRequestMessages(messages: Pick<ChatMessage, "role" | "content"
         }
       : { role: m.role, content: m.content },
   );
+}
+
+/** 分类标记只用于本轮请求；历史附件的原文仍按原位置发送。 */
+export function classifyRequestMessages(
+  messages: Parameters<typeof toRequestMessages>[0],
+  currentStart: number,
+): ChatRequestOptions["messages"] {
+  return toRequestMessages(messages).map(({ role, content }, i) => ({
+    role,
+    content: [{
+      category: messages[i].type === "file" ? "attachment" : i >= currentStart && role === "user" ? "input" : "history",
+      text: content,
+    }],
+  }));
 }

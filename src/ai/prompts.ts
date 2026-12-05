@@ -1,10 +1,7 @@
 import type { FeatureKey } from "./types";
 import type { CharacterCard } from "../types/character";
-import type { WorldBook, WorldBookEntry } from "../types/worldbook";
 import type { Preset, PresetPrompt } from "../types/preset";
-
-
-
+import type { ContextPart } from "./contextBudget";
 
 /** 取功能基础提示词：用户自定义优先（需求三十四） */
 export function getBasePrompt(
@@ -512,7 +509,7 @@ export function characterFieldModifyPrompt(
   field: string,
   currentContent: string,
   instruction: string,
-): { system: string; user: string } {
+): { system: string; user: ContextPart[] } {
   const brief = [
     card.name && `角色名：${card.name}`,
     card.description && `角色简介：${card.description.slice(0, 600)}`,
@@ -525,13 +522,11 @@ export function characterFieldModifyPrompt(
     system: `你是 SillyTavern 角色卡字段编辑助手。用户会要求修改角色的一个指定字段。
 只返回一个 JSON 对象：{"${field}": "修改后的完整新内容"}。
 不要输出任何其他内容。保持与角色整体设定一致，未提及的方面沿用当前内容风格。`,
-    user: `${brief || "（暂无角色信息）"}
-
-待修改字段：${field}
-当前内容：
-${currentContent.trim() || "（空）"}
-
-用户要求：${instruction}`,
+    user: [
+      { category: "precision", text: brief },
+      { category: "target", text: `\n\n待修改字段：${field}\n当前内容：\n${currentContent}` },
+      { category: "input", text: `\n\n用户要求：${instruction}` },
+    ],
   };
 }
 
@@ -552,23 +547,9 @@ export function worldbookGenerateRules(): string {
 }
 
 /** 世界书局部修改（基于当前条目，按 id 只改指定条目） */
-export function worldbookModifyRules(wb: WorldBook): string {
-  const current = JSON.stringify(
-    wb.entries.map((e) => ({
-      id: e.id,
-      name: e.name,
-      keys: e.keys,
-      content: e.content.length > 2000 ? e.content.slice(0, 2000) + "…" : e.content,
-      enabled: e.enabled,
-      constant: e.constant,
-      order: e.order,
-    })),
-    null,
-    2,
-  );
+export function worldbookModifyRules(): string {
   return `【修改阶段 - 世界书】
-当前世界书条目（JSON，含内部 id，基于表单实际内容）：
-${current}
+当前表单条目用 JSON 提供，含可修改条目的 id。标记为仅供参考的资料不可修改。
 
 用户提出了修改要求。严格遵守：
 - 只返回 {"entries":[{"id":"对应条目id", ...要修改的字段}]}
@@ -576,34 +557,6 @@ ${current}
 - 每条只包含要修改的字段（name/keys/content/enabled/constant/order）
 - 基于上方当前内容做增量修改，未提及部分保持原样
 - 只返回 JSON，不要输出解释或 Markdown`;
-}
-
-/** 世界书单条修改（针对一个条目的 content） */
-export function worldbookEntryModifyPrompt(
-  wb: WorldBook,
-  entry: WorldBookEntry,
-  instruction: string,
-): { system: string; user: string } {
-  const siblings = wb.entries
-    .filter((e) => e.id !== entry.id)
-    .slice(0, 30)
-    .map((e) => `- ${e.name || e.keys.join("/")}：${e.content.slice(0, 120)}`)
-    .join("\n");
-  return {
-    system: `你是 SillyTavern 世界书条目编辑助手。用户会要求修改一个指定条目。
-只返回一个 JSON 对象：{"content": "修改后的完整新内容"}。
-不要输出任何其他内容。保持与整体世界观一致。`,
-    user: `世界书名：${wb.name || "（未命名）"}
-其他条目概览：
-${siblings || "（无）"}
-
-待修改条目：${entry.name || entry.keys.join("/")}
-关键词：${entry.keys.join("、")}
-当前内容：
-${entry.content.trim() || "（空）"}
-
-用户要求：${instruction}`,
-  };
 }
 
 /* ============ 预设 ============ */
@@ -649,7 +602,7 @@ export function presetPromptModifyPrompt(
   p: Preset,
   target: PresetPrompt,
   instruction: string,
-): { system: string; user: string } {
+): { system: string; user: ContextPart[] } {
   const others = p.prompts
     .filter((x) => x.id !== target.id && !x.marker)
     .slice(0, 20)
@@ -659,14 +612,10 @@ export function presetPromptModifyPrompt(
     system: `你是 SillyTavern 预设 Prompt 编辑助手。用户会要求修改预设中的一个指定 Prompt。
 只返回一个 JSON 对象：{"content": "修改后的完整新内容"}。
 不要输出任何其他内容。保持与其他 Prompt 不矛盾。`,
-    user: `预设名：${p.name || "（未命名）"}
-其他 Prompt 概览：
-${others || "（无）"}
-
-待修改 Prompt：${target.name}（role: ${target.role}）
-当前内容：
-${target.content.trim() || "（空）"}
-
-用户要求：${instruction}`,
+    user: [
+      { category: "precision", text: `预设名：${p.name || "（未命名）"}\n其他 Prompt 概览：\n${others || "（无）"}` },
+      { category: "target", text: `\n\n待修改 Prompt：${target.name}（role: ${target.role}）\n当前内容：\n${target.content}` },
+      { category: "input", text: `\n\n用户要求：${instruction}` },
+    ],
   };
 }

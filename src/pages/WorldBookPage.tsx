@@ -1,4 +1,5 @@
 import { useMemo, useRef, useState, type DragEvent } from "react";
+import { WorldBookPrecisionEditor } from "../features/worldbook/WorldBookPrecisionEditor";
 import LinkPanel from "../components/LinkPanel";
 import { indexWorldBook } from "../features/worldbook/folders";
 import { FolderActions, WorldBookDialog, formatFolderPath, type FolderAction } from "../features/worldbook/WorldBookDialog";
@@ -233,7 +234,6 @@ function WorldBookEditor({ book, books, wb, openFiles }: {
           wb.removeEntry(entry.id);
         }
       }}
-      onAiModify={wb.modifyEntryContent}
       onDragHandle={(event) => beginDrag(event, "entry", entry.id)}
       onDragEnd={clearDrag}
       drop={eventsFor({ folderId: entry.folderId, beforeId: entry.id })}
@@ -471,7 +471,6 @@ function EntryCard({
   onDragEnd,
   drop,
   onRemove,
-  onAiModify,
 }: {
   entry: WorldBookEntry;
   selected: boolean;
@@ -487,26 +486,8 @@ function EntryCard({
   onDragEnd(): void;
   drop: ReturnType<typeof dropEvents>;
   onRemove(): void;
-  onAiModify(entryId: string, instruction: string): Promise<{ ok: boolean; message: string }>;
 }) {
   const [aiOpen, setAiOpen] = useState(false);
-  const [instr, setInstr] = useState("");
-  const [busy, setBusy] = useState(false);
-  const [msg, setMsg] = useState<{ ok: boolean; text: string } | null>(null);
-
-  const runAi = async () => {
-    if (!instr.trim() || busy) return;
-    setBusy(true);
-    setMsg(null);
-    const res = await onAiModify(entry.id, instr.trim());
-    setBusy(false);
-    setMsg({ ok: res.ok, text: res.message });
-    if (res.ok) {
-      setAiOpen(false);
-      setInstr("");
-    }
-  };
-
   const title = entry.name || entry.keys.join(" / ") || "未命名条目";
 
   return (
@@ -662,7 +643,6 @@ function EntryCard({
               className="text-xs text-accent hover:underline"
               onClick={() => {
                 setAiOpen((v) => !v);
-                setMsg(null);
               }}
             >
               AI修改内容
@@ -677,42 +657,7 @@ function EntryCard({
             </div>
           </div>
 
-          {aiOpen && (
-            <div className="space-y-2 rounded-md border border-accent/30 bg-accent/5 p-2">
-              <textarea
-                className="textarea resize-none"
-                rows={2}
-                value={instr}
-                onChange={(ev) => setInstr(ev.target.value)}
-                placeholder="你希望 AI 如何修改这个条目？例如：更像垄断型巨型企业"
-                autoFocus
-              />
-              <div className="flex justify-end gap-2">
-                <button
-                  className="btn btn-ghost"
-                  onClick={() => {
-                    setAiOpen(false);
-                    setInstr("");
-                    setMsg(null);
-                  }}
-                >
-                  取消
-                </button>
-                <button
-                  className="btn btn-primary"
-                  disabled={busy}
-                  onClick={() => void runAi()}
-                >
-                  {busy ? "修改中…" : "执行"}
-                </button>
-              </div>
-            </div>
-          )}
-          {msg && (
-            <div className={"text-xs " + (msg.ok ? "text-emerald-400" : "text-danger")}>
-              {msg.text}
-            </div>
-          )}
+          {aiOpen && <WorldBookPrecisionEditor entry={entry} close={() => setAiOpen(false)} />}
         </div>
       )}
     </div>

@@ -7,6 +7,12 @@ export async function consumeSse(
   const reader = body.getReader();
   const decoder = new TextDecoder();
   let buffer = "";
+  const processLine = (line: string) => {
+    const trimmed = line.trim();
+    if (!trimmed.startsWith("data:")) return;
+    const data = trimmed.slice(5).trim();
+    if (data && data !== "[DONE]") onData(data);
+  };
   try {
     for (;;) {
       const { done, value } = await reader.read();
@@ -14,14 +20,9 @@ export async function consumeSse(
       buffer += decoder.decode(value, { stream: true });
       const lines = buffer.split("\n");
       buffer = lines.pop() ?? "";
-      for (const line of lines) {
-        const trimmed = line.trim();
-        if (!trimmed.startsWith("data:")) continue;
-        const data = trimmed.slice(5).trim();
-        if (!data || data === "[DONE]") continue;
-        onData(data);
-      }
+      lines.forEach(processLine);
     }
+    processLine(buffer + decoder.decode());
   } finally {
     reader.releaseLock();
   }
@@ -38,49 +39,57 @@ export interface UsageInfo {
   prompt?: number;
   completion?: number;
   cached?: number;
+  cacheWrite?: number;
+  reasoning?: number;
 }
 
-/** 从 SSE JSON / 完整响应中提取 usage（各 provider 字段不同；无则 undefined） */
+function numberField(obj: unknown, key: string): number | undefined {
+  if (!obj || typeof obj !== "object") return undefined;
+  const value = (obj as Record<string, unknown>)[key];
+  return typeof value === "number" ? value : undefined;
+}
+
+/** API 返回的 usage。只合并有值的字段，避免流式增量覆盖先前的计数。 */
 export function extractUsage(
-  _provider: "openai" | "gemini" | "anthropic",
+  provider: "openai" | "gemini" | "anthropic",
   obj: Record<string, unknown> | null | undefined,
 ): UsageInfo | undefined {
   if (!obj) return undefined;
-  // openai 兼容：末 chunk {usage:{prompt_tokens, completion_tokens, prompt_tokens_details:{cached_tokens}}}
-  const u = obj.usage as Record<string, unknown> | undefined;
-  if (u && typeof u === "object") {
-    const out: UsageInfo = {};
-    if (typeof u.prompt_tokens === "number") out.prompt = u.prompt_tokens;
-    if (typeof u.completion_tokens === "number") out.completion = u.completion_tokens;
-    const pd = u.prompt_tokens_details as Record<string, unknown> | undefined;
-    if (pd && typeof pd.cached_tokens === "number") out.cached = pd.cached_tokens;
-    if (Object.keys(out).length) return out;
+  let out: UsageInfo;
+  if (provider === "openai") {
+    const u = obj.usage as Record<string, unknown> | undefined;
+    out = {
+      prompt: numberField(u, "prompt_tokens"),
+      completion: numberField(u, "completion_tokens"),
+      cached: numberField(u?.prompt_tokens_details, "cached_tokens"),
+      reasoning: numberField(u?.completion_tokens_details, "reasoning_tokens"),
+    };
+  } else if (provider === "gemini") {
+    const u = obj.usageMetadata;
+    const candidates = numberField(u, "candidatesTokenCount");
+    const reasoning = numberField(u, "thoughtsTokenCount");
+    out = {
+      prompt: numberField(u, "promptTokenCount"),
+      completion: candidates === undefined && reasoning === undefined ? undefined : (candidates ?? 0) + (reasoning ?? 0),
+      cached: numberField(u, "cachedContentTokenCount"),
+      reasoning,
+    };
+  } else {
+    const u = obj.type === "message_start"
+      ? (obj.message as Record<string, unknown> | undefined)?.usage
+      : obj.usage;
+    const input = numberField(u, "input_tokens");
+    const cached = numberField(u, "cache_read_input_tokens");
+    const cacheWrite = numberField(u, "cache_creation_input_tokens");
+    out = {
+      prompt: input === undefined ? undefined : input + (cached ?? 0) + (cacheWrite ?? 0),
+      completion: numberField(u, "output_tokens"),
+      cached,
+      cacheWrite,
+    };
   }
-  // gemini：usageMetadata
-  const um = obj.usageMetadata as Record<string, unknown> | undefined;
-  if (um && typeof um === "object") {
-    const out: UsageInfo = {};
-    if (typeof um.promptTokenCount === "number") out.prompt = um.promptTokenCount;
-    if (typeof um.candidatesTokenCount === "number")
-      out.completion = um.candidatesTokenCount;
-    if (typeof um.cachedContentTokenCount === "number")
-      out.cached = um.cachedContentTokenCount;
-    if (Object.keys(out).length) return out;
-  }
-  // anthropic：message_start / message_delta
-  if (obj.type === "message_start") {
-    const mu = (obj.message as Record<string, unknown> | undefined)?.usage as
-      | Record<string, unknown>
-      | undefined;
-    if (mu && typeof mu.input_tokens === "number")
-      return { prompt: mu.input_tokens, cached: mu.cache_read_input_tokens as number | undefined };
-  }
-  if (obj.type === "message_delta") {
-    const mu = obj.usage as Record<string, unknown> | undefined;
-    if (mu && typeof mu.output_tokens === "number")
-      return { completion: mu.output_tokens };
-  }
-  return undefined;
+  const entries = Object.entries(out).filter(([, value]) => value !== undefined);
+  return entries.length ? Object.fromEntries(entries) : undefined;
 }
 
 function str(v: unknown): string {

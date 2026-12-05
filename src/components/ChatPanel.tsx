@@ -1,7 +1,7 @@
-import { useEffect, useRef, useState } from "react";
+import { useCallback, useDeferredValue, useEffect, useMemo, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 import { useWorkspace } from "../storage/workspaceContext";
-import type { LinkRef, WorkspaceConfig } from "../storage/workspace";
+import type { WorkspaceConfig } from "../storage/workspace";
 import {
   EFFORT_LABELS,
   PROVIDER_LABELS,
@@ -13,8 +13,13 @@ import { useChat, type ChatMessage, type FinalizeResult } from "../features/chat
 import { tryParseJsonObject } from "../utils/json";
 import { getBasePrompt } from "../ai/prompts";
 import { importTextSources, isTauri } from "../utils/fileio";
-import { createAttachmentMessage } from "../features/chat/messageContent";
-import { useWorkspaceFiles } from "../features/chat/useWorkspaceFiles";
+import { classifyRequestMessages, createAttachmentMessage } from "../features/chat/messageContent";
+import { useAuthoringSources } from "../features/chat/useAuthoringSources";
+import { normalizeWorldBookReferences, type ReferenceMode } from "../features/chat/worldBookReferences";
+import { buildAuthoringContext } from "../ai/authoringContext";
+import { prepareChatRequest } from "../ai/chat";
+import { ApiUsageDetails, ContextBudgetDetails } from "./ContextBudgetDetails";
+import { WorldBookReferencePicker } from "./WorldBookReferencePicker";
 import { DEFAULT_MAX_DEPTH, DEFAULT_MAX_FILES } from "../features/chat/workspaceFiles";
 import { genId } from "../utils/id";
 import LoadingIndicator from "./LoadingIndicator";
@@ -107,7 +112,6 @@ export default function ChatPanel({
     setSkills,
     activeSkillIds,
     toggleSkill,
-    links,
     effortOf,
     setEffort,
     workspaceOf,
@@ -120,6 +124,8 @@ export default function ChatPanel({
     sessions,
     saveError,
     activeSessionId,
+    worldBookReferences,
+    setWorldBookReferences,
     messages,
     streaming,
     send,
@@ -152,8 +158,11 @@ export default function ChatPanel({
     body: string;
   } | null>(null);
   const [workspaceOpen, setWorkspaceOpen] = useState(false);
-  const workspace = workspaceOf(feature);
-  const workspaceFiles = useWorkspaceFiles(workspace);
+  const [referencesOpen, setReferencesOpen] = useState(false);
+  const { workspace, files: workspaceFiles, sources, activeBook, targetId } = useAuthoringSources(feature);
+  const targetKey = JSON.stringify([targetId ?? null]);
+  const savedReferences = worldBookReferences?.[targetKey];
+  const references = useMemo(() => normalizeWorldBookReferences(savedReferences), [savedReferences]);
   const { scan, selection: workspaceSelection } = workspaceFiles;
   const selectedPaths = new Set(workspaceSelection?.paths);
   const availablePaths = new Set(scan?.files.map((file) => file.relativePath));
@@ -166,6 +175,12 @@ export default function ChatPanel({
     setWorkspace(feature, { ...workspace, included: workspaceSelection.paths, selectionVersion: 1 });
   }, [feature, setWorkspace, workspace, workspaceSelection]);
   const [ctxOpen, setCtxOpen] = useState(false);
+  useEffect(() => {
+    if (!ctxOpen) return;
+    const closeOnEscape = (event: KeyboardEvent) => { if (event.key === "Escape") setCtxOpen(false); };
+    window.addEventListener("keydown", closeOnEscape);
+    return () => window.removeEventListener("keydown", closeOnEscape);
+  }, [ctxOpen]);
   const [ctxAnchor, setCtxAnchor] = useState<{ x: number; y: number } | null>(null);
   const listRef = useRef<HTMLDivElement>(null);
   const msgRefs = useRef<Map<string, HTMLDivElement>>(new Map());
@@ -190,12 +205,13 @@ export default function ChatPanel({
   }
   const effort = effortOf(feature);
 
-  const resolveSelection = (): { profile: ApiProfile; model: string } | null => {
-    const [pid, model] = (activeProfileId(feature) ?? "").split("::");
+  const selProfile = useMemo((): { profile: ApiProfile; model: string } | null => {
+    const [pid, model] = selectedValue.split("::");
     const profile = apiProfiles.find((p) => p.id === pid);
     if (!profile || !model) return null;
     return { profile, model };
-  };
+  }, [selectedValue, apiProfiles]);
+  const resolveSelection = () => selProfile;
 
   // 新回复开始时按设置默认展开/折叠思考（用户手动操作过的除外）
   useEffect(() => {
@@ -278,82 +294,13 @@ export default function ChatPanel({
     window.setTimeout(() => setHighlightId(null), 1300);
   };
 
-  /** 上下文注入分段（工作区 / Skill / 联动），注入与统计共用 */
-  const buildExtraParts = (): { label: string; text: string }[] => {
-    const parts: { label: string; text: string }[] = [];
-    if (workspaceFiles.text) parts.push({ label: "工作区", text: workspaceFiles.text });
-    const active = skills.filter((s) => activeSkillIds(feature).includes(s.id));
-    if (active.length)
-      parts.push({
-        label: "Skill",
-        text:
-          "\n\n【已启用的 Skill】\n" +
-          active.map((s) => `《${s.name}》\n${s.content}`).join("\n\n"),
-      });
-    const linkPart = buildLinkPart();
-    if (linkPart) parts.push({ label: "联动设定", text: linkPart });
-    return parts;
-  };
-
-  const buildLinkPart = (): string => {
-    let extra = "";
-
-    let self: LinkRef | null = null;
-    if (feature === "character" && characterCtx.activeCard)
-      self = { kind: "character", id: characterCtx.activeCard.id };
-    else if (feature === "worldbook" && worldbookCtx.activeBook)
-      self = { kind: "worldbook", id: worldbookCtx.activeBook.id };
-    else if (feature === "preset" && presetCtx.activePreset)
-      self = { kind: "preset", id: presetCtx.activePreset.id };
-    if (self) {
-      const linked = links
-        .filter(
-          (l) =>
-            (l.a.id === self!.id && l.a.kind === self!.kind) ||
-            (l.b.id === self!.id && l.b.kind === self!.kind),
-        )
-        .map((l) => (l.a.id === self!.id && l.a.kind === self!.kind ? l.b : l.a));
-      const parts: string[] = [];
-      for (const lr of linked) {
-        if (lr.kind === "character") {
-          const c = characterCtx.cards?.find((x) => x.id === lr.id);
-          if (c)
-            parts.push(
-              `【联动角色卡：${c.name || "未命名"}】\n简介：${c.description.slice(0, 300)}\n性格：${c.personality.slice(0, 150)}`,
-            );
-        } else if (lr.kind === "worldbook") {
-          const b = worldbookCtx.books?.find((x) => x.id === lr.id);
-          if (b)
-            parts.push(
-              `【联动世界书：${b.name || "未命名"}】\n` +
-                b.entries
-                  .slice(0, 15)
-                  .map((e) => `- ${e.name || e.keys.join("/")}：${e.content.slice(0, 120)}`)
-                  .join("\n"),
-            );
-        } else if (lr.kind === "preset") {
-          const p = presetCtx.presets?.find((x) => x.id === lr.id);
-          if (p)
-            parts.push(
-              `【联动预设：${p.name || "未命名"}】\n` +
-                p.prompts
-                  .filter((x) => !x.marker)
-                  .slice(0, 10)
-                  .map((x) => `- ${x.name}：${x.content.slice(0, 80)}`)
-                  .join("\n"),
-            );
-        }
-      }
-      if (parts.length)
-        extra +=
-          "\n\n以下是与此内容联动绑定的其他设定，修改时必须保持一致、不得产生冲突：\n" +
-          parts.join("\n\n");
-    }
-    return extra;
-  };
-
-  const buildExtraSystem = (): string =>
-    buildExtraParts().map((p) => p.text).join("");
+  const buildSystem = useCallback((mode: "chat" | "generate" | "modify") => [
+    { category: "system" as const, text: controller?.systemFor(mode) ?? getBasePrompt(customPrompts, feature) },
+    ...buildAuthoringContext(sources, {
+      manual: references,
+      editable: mode === "modify" && feature === "worldbook" ? activeBook ?? undefined : undefined,
+    }),
+  ], [controller, customPrompts, feature, sources, references, activeBook]);
 
   const applyStructured = (raw: string, mode: "generate" | "modify"): FinalizeResult => {
     if (!controller) return { message: raw };
@@ -380,12 +327,12 @@ export default function ChatPanel({
     ];
   };
 
+  const workspaceIssue = unresolvedLegacy.length
+    ? "旧工作区中有无法确认的文件，请打开工作区重新勾选并清除旧记录。"
+    : workspaceFiles.blocked;
   const checkWorkspace = () => {
-    const issue = unresolvedLegacy.length
-      ? "旧工作区中有无法确认的文件，请打开工作区重新勾选并清除旧记录。"
-      : workspaceFiles.blocked;
-    if (issue) flashNotice(issue);
-    return !issue;
+    if (workspaceIssue) flashNotice(workspaceIssue);
+    return !workspaceIssue;
   };
 
   const doSend = () => {
@@ -396,19 +343,16 @@ export default function ChatPanel({
     if (!sel) return flashNotice("请先在顶部选择模型后再发送。");
     if (!checkWorkspace()) return;
     const mode = controller?.phase === "ready" ? "modify" : "chat";
-    const base =
-      controller?.systemFor(mode) ?? getBasePrompt(customPrompts, feature);
-    setInput("");
-    userToggledRef.current.clear();
-    send(items, sel.profile, sel.model, {
-      system: base + buildExtraSystem(),
+    const accepted = send(items, sel.profile, sel.model, {
+      system: buildSystem(mode),
       effort,
-      finalize:
-        mode === "modify" && controller
-          ? (raw) => applyStructured(raw, "modify")
-          : undefined,
+      finalize: mode === "modify" && controller ? (raw) => applyStructured(raw, "modify") : undefined,
     });
-    setAttachments([]);
+    if (accepted) {
+      setInput("");
+      setAttachments([]);
+      userToggledRef.current.clear();
+    }
   };
 
   const doGenerate = () => {
@@ -425,7 +369,7 @@ export default function ChatPanel({
       return;
     userToggledRef.current.clear();
     runFromHistory(sel.profile, sel.model, {
-      system: controller.systemFor("generate") + buildExtraSystem(),
+      system: buildSystem("generate"),
       effort,
       finalize: (raw) => applyStructured(raw, "generate"),
     });
@@ -437,7 +381,7 @@ export default function ChatPanel({
     userToggledRef.current.clear();
     regenerate(sel.profile, sel.model, {
       effort,
-      system: getBasePrompt(customPrompts, feature) + workspaceFiles.text,
+      system: buildSystem("chat"),
     });
   };
 
@@ -446,12 +390,13 @@ export default function ChatPanel({
     const sel = resolveSelection();
     if (!sel) return flashNotice("请先在顶部选择模型。");
     if (!checkWorkspace()) return;
-    editResend(editingIndex, editingText, sel.profile, sel.model, {
+    if (editResend(editingIndex, editingText, sel.profile, sel.model, {
       effort,
-      system: getBasePrompt(customPrompts, feature) + workspaceFiles.text,
-    });
-    setEditingIndex(null);
-    setEditingText("");
+      system: buildSystem("chat"),
+    })) {
+      setEditingIndex(null);
+      setEditingText("");
+    }
   };
 
   const addFiles = async () => {
@@ -511,43 +456,23 @@ export default function ChatPanel({
     setWorkspace(feature, { ...config, maxFiles, maxDepth });
   };
 
-  /** Token 估算：CJK ≈0.75/字，其他 ≈4字符/token（无本地 tokenizer，数值为估算） */
-  const estimateTokens = (t: string): number => {
-    const cjk = (t.match(/[\u4e00-\u9fff\u3040-\u30ff]/g) ?? []).length;
-    return Math.max(1, Math.round(cjk * 0.75 + (t.length - cjk) / 4));
-  };
-
-  /** 下一次请求实际上下文组成 */
-  const contextParts = () => {
-    const mode = controller?.phase === "ready" ? "modify" : "chat";
-    const parts: { label: string; text: string }[] = [
-      {
-        label: "系统提示词",
-        text: controller?.systemFor(mode) ?? getBasePrompt(customPrompts, feature),
-      },
-      ...buildExtraParts(),
-    ];
-    const msgsText = messages
-      .map((m) =>
-        m.type === "file"
-          ? `【附件 ${m.content}】\n${m.contentData ?? ""}`
-          : m.content,
-      )
-      .join("\n");
-    if (msgsText) parts.push({ label: "消息", text: msgsText });
-    return parts.map((p) => ({ label: p.label, tokens: estimateTokens(p.text) }));
-  };
-
-  const ctxStats = contextParts();
-  const ctxTotal = ctxStats.reduce((n, p) => n + p.tokens, 0);
-  const selProfile = resolveSelection();
-  const ctxMax = selProfile?.profile.contextTokens ?? 128000;
-  const ctxPct = Math.min(1, ctxTotal / ctxMax);
-  const lastUsage = [...messages].reverse().find((m) => m.usage)?.usage;
-  const cacheHit =
-    lastUsage?.cached !== undefined && lastUsage?.prompt
-      ? lastUsage.cached / lastUsage.prompt
-      : null;
+  const deferredInput = useDeferredValue(input);
+  const deferredMessages = useDeferredValue(messages);
+  const deferredAttachments = useDeferredValue(attachments);
+  const lastReply = useMemo(() => [...messages].reverse().find((message) => message.role === "assistant"), [messages]);
+  const lastUsage = lastReply?.usage;
+  const ctxBudget = useMemo(() => ctxOpen && !streaming && !workspaceIssue && selProfile ? prepareChatRequest({
+    ...selProfile,
+    effort,
+    system: buildSystem(controller?.phase === "ready" ? "modify" : "chat"),
+    messages: classifyRequestMessages([
+      ...deferredMessages,
+      ...(deferredInput.trim() ? [{ role: "user" as const, content: deferredInput.trim() }] : []),
+      ...deferredAttachments.map((attachment) => createAttachmentMessage(attachment.id, attachment.name, attachment.content)),
+    ], deferredMessages.length),
+  }).budget : undefined, [ctxOpen, streaming, workspaceIssue, selProfile, effort, buildSystem, controller?.phase, deferredMessages, deferredInput, deferredAttachments]);
+  const gaugeBudget = ctxBudget ?? lastReply?.contextEstimate;
+  const ctxPct = gaugeBudget ? (gaugeBudget.input + gaugeBudget.outputReserve) / gaugeBudget.window : 0;
 
   const navPreview = (i: number): { title: string; body: string } => {
     const m = messages[i];
@@ -1020,6 +945,32 @@ export default function ChatPanel({
               </div>
             </div>
           )}
+          {referencesOpen && (
+            <div className="absolute inset-0 z-10 flex flex-col overflow-y-auto bg-bg/95 p-3">
+              <div className="mb-2 flex items-center justify-between gap-2">
+                <h2 className="text-sm font-semibold">世界书参考</h2>
+                <button className="btn" onClick={() => setReferencesOpen(false)}>关闭</button>
+              </div>
+              <label className="mb-2 block">
+                <span className="label">当前会话的参考范围</span>
+                <select className="input" value={references.mode} disabled={sessions === null} onChange={(event) => {
+                  const mode = event.target.value as ReferenceMode;
+                  setWorldBookReferences(targetKey, {
+                    ...references, mode, wholeBookId: references.wholeBookId ?? activeBook?.id ?? sources.books[0]?.id,
+                  });
+                }}>
+                  <option value="off">关闭额外参考</option>
+                  <option value="full">完整参考整本世界书</option>
+                  <option value="manual">手动选择参考范围</option>
+                </select>
+              </label>
+              {references.mode !== "off" && (
+                <WorldBookReferencePicker key={JSON.stringify([activeSessionId, targetKey, references.mode])}
+                  books={sources.books} selection={references} initialBookId={activeBook?.id}
+                  onChange={(next) => setWorldBookReferences(targetKey, next)} />
+              )}
+            </div>
+          )}
           {/* 工作区面板 */}
           {workspaceOpen && (
             <div className="absolute inset-0 z-10 flex flex-col overflow-y-auto bg-bg/95 p-3">
@@ -1131,52 +1082,21 @@ export default function ChatPanel({
             <>
               <div className="fixed inset-0 z-[9998]" onClick={() => setCtxOpen(false)} />
               <div
-                className="fixed z-[9999] w-64 rounded-lg border border-border bg-panel p-3 shadow-xl [backdrop-filter:blur(24px)]"
+                className="fixed z-[9999] w-72 max-h-[min(70vh,29rem)] overflow-y-auto rounded-lg border border-border bg-panel p-3 shadow-xl [backdrop-filter:blur(24px)]"
                 style={{
-                  left: Math.min(ctxAnchor.x, window.innerWidth - 270),
-                  top: Math.max(8, ctxAnchor.y - 232),
+                  left: Math.min(ctxAnchor.x, window.innerWidth - 300),
+                  top: Math.max(8, ctxAnchor.y - 320),
                 }}
               >
-                <div className="flex items-center justify-between">
-                  <span className="text-xs font-semibold">上下文容量</span>
-                  <span className="text-[10px] text-muted">
-                    {fmtK(ctxTotal)} / {fmtK(ctxMax)}（{(ctxPct * 100).toFixed(1)}%）
-                  </span>
-                </div>
-                <div className="mt-1.5 h-1.5 overflow-hidden rounded-full bg-border">
-                  <div
-                    className="h-full rounded-full bg-accent transition-all"
-                    style={{ width: `${Math.min(100, ctxPct * 100)}%` }}
-                  />
-                </div>
-                <div className="mt-2 space-y-1">
-                  {ctxStats
-                    .slice()
-                    .sort((a, b) => b.tokens - a.tokens)
-                    .map((p) => (
-                      <div key={p.label} className="flex items-center gap-2 text-[11px]">
-                        <span className="h-1.5 w-1.5 rounded-full bg-accent/70" />
-                        <span className="flex-1 text-muted">{p.label}</span>
-                        <span className="text-muted/80">
-                          {((p.tokens / Math.max(1, ctxTotal)) * 100).toFixed(1)}%
-                        </span>
-                      </div>
-                    ))}
-                </div>
-                {cacheHit !== null && (
-                  <>
-                    <div className="mt-2 border-t border-border pt-1.5" />
-                    <div className="flex items-center justify-between text-[11px]">
-                      <span className="text-muted">平均缓存命中率</span>
-                      <span className="text-muted/80">
-                        {(cacheHit * 100).toFixed(1)}%
-                      </span>
-                    </div>
-                  </>
+                <h2 className="mb-2 text-xs font-semibold">下一次发送 · 上下文容量</h2>
+                {ctxBudget ? <ContextBudgetDetails budget={ctxBudget} /> : <p className="text-xs text-muted">{workspaceIssue || (streaming ? "生成结束后更新下一次发送的估算。" : "请先选择模型。")}</p>}
+                {lastReply?.contextEstimate && (
+                  <details className="mt-2 border-t border-border pt-2 text-xs">
+                    <summary className="mb-2 cursor-pointer">上一条请求</summary>
+                    <ContextBudgetDetails budget={lastReply.contextEstimate} usage={lastUsage} />
+                  </details>
                 )}
-                <p className="mt-1.5 text-[10px] leading-3 text-muted/60">
-                  Token 为估算值（无本地分词器）；可在 API 配置里填写模型上下文长度。
-                </p>
+                {!lastReply?.contextEstimate && lastUsage && <ApiUsageDetails usage={lastUsage} />}
               </div>
             </>,
             document.body,
@@ -1235,6 +1155,10 @@ export default function ChatPanel({
                 </>
               )}
             </div>
+
+            <button className={`btn shrink-0 ${references.mode !== "off" ? "text-accent" : ""}`}
+              aria-expanded={referencesOpen} onClick={() => setReferencesOpen(!referencesOpen)}
+              title="按当前会话和编辑对象保存">世界书参考</button>
 
             {attachments.map((a) => (
               <span

@@ -9,6 +9,7 @@ import {
 import { loadWorkspace, updateWorkspace, WINDOW_SIZES, type AppSettings, type FontConfig, type Link, type LinkRef, type Skill, type SnapshotEntry, type ThemeId, type WindowSizeId, type WorkspaceConfig } from "./workspace";
 import { isTauri } from "../utils/fileio";
 import { normalizeApiProfiles, type ApiProfile, type FeatureKey, type ReasoningEffort } from "../ai/types";
+import type { PrecisionReferences } from "../ai/authoringContext";
 import { genId } from "../utils/id";
 
 /**
@@ -36,6 +37,8 @@ interface WorkspaceCtx {
   activeSkillIds: (feature: FeatureKey) => string[];
   toggleSkill: (feature: FeatureKey, skillId: string) => void;
   links: Link[];
+  precisionReferences: Record<string, PrecisionReferences>;
+  setPrecisionReferences: (bookId: string, value: PrecisionReferences) => void;
   /** 绑定/解绑两个对象（同类不可绑定） */
   toggleLink: (a: LinkRef, b: LinkRef) => void;
   isLinked: (a: LinkRef, b: LinkRef) => boolean;
@@ -62,6 +65,7 @@ interface WorkspaceCtx {
 
 
 const Ctx = createContext<WorkspaceCtx | null>(null);
+const NO_ACTIVE_SKILLS: string[] = [];
 
 const THEME_CLASSES = [
   "light",
@@ -121,10 +125,18 @@ export function WorkspaceProvider({ children }: { children: ReactNode }) {
   >({});
   const [theme, setThemeState] = useState<ThemeId>("dark");
   const [settings, setSettings] = useState<AppSettings>({});
+  const settingsRef = useRef<AppSettings>({});
   const [skills, setSkillsState] = useState<Skill[]>([]);
   const [activeSkills, setActiveSkills] = useState<
     Partial<Record<FeatureKey, string[]>>
   >({});
+  const [precisionReferences, setPrecisionState] = useState<Record<string, PrecisionReferences>>({});
+  const setPrecisionReferences = async (bookId: string, value: PrecisionReferences) => {
+    const ws = await loadWorkspace();
+    const next = { ...ws.precisionReferences, [bookId]: value };
+    setPrecisionState(next);
+    void updateWorkspace({ precisionReferences: next });
+  };
   const [links, setLinksState] = useState<Link[]>([]);
   const [efforts, setEfforts] = useState<Partial<Record<FeatureKey, ReasoningEffort>>>(
     {},
@@ -149,9 +161,12 @@ export function WorkspaceProvider({ children }: { children: ReactNode }) {
         ) as Partial<Record<FeatureKey, string>>,
       );
       const saved = ws.settings?.theme ?? "dark";
-      setTheme(saved);
+      // 恢复主题只更新界面。提交设置时再写盘，避免启动时覆盖已保存的其他字段。
+      setThemeState(saved);
       applyThemeClass(saved);
-      setSettings(ws.settings ?? {});
+      settingsRef.current = ws.settings ?? {};
+      setSettings(settingsRef.current);
+      setPrecisionState(ws.precisionReferences ?? {});
       // 启动时应用窗口尺寸（默认 1080p）
       const size = ws.settings?.windowSize ?? "1080p";
       if (isTauri()) void applyWindowSize(size);
@@ -209,13 +224,11 @@ export function WorkspaceProvider({ children }: { children: ReactNode }) {
   const setTheme = (t: ThemeId) => {
     setThemeState(t);
     applyThemeClass(t);
-    setSettings((s) => ({ ...s, theme: t }));
-    void updateWorkspace({ settings: { ...settings, theme: t } });
+    updateSettings({ theme: t });
   };
 
   const setWindowSize = (size: WindowSizeId) => {
-    setSettings((s) => ({ ...s, windowSize: size }));
-    void updateWorkspace({ settings: { ...settings, windowSize: size } });
+    updateSettings({ windowSize: size });
     if (isTauri()) {
       void applyWindowSize(size);
     }
@@ -241,7 +254,7 @@ export function WorkspaceProvider({ children }: { children: ReactNode }) {
     void updateWorkspace({ skills: next });
   };
 
-  const activeSkillIds = (feature: FeatureKey) => activeSkills[feature] ?? [];
+  const activeSkillIds = (feature: FeatureKey) => activeSkills[feature] ?? NO_ACTIVE_SKILLS;
 
   const toggleSkill = (feature: FeatureKey, skillId: string) => {
     setActiveSkills((prev) => {
@@ -340,11 +353,10 @@ export function WorkspaceProvider({ children }: { children: ReactNode }) {
   };
 
   const updateSettings = (patch: Partial<AppSettings>) => {
-    setSettings((prev) => {
-      const next = { ...prev, ...patch };
-      void updateWorkspace({ settings: next });
-      return next;
-    });
+    const next = { ...settingsRef.current, ...patch };
+    settingsRef.current = next;
+    setSettings(next);
+    void updateWorkspace({ settings: next });
   };
 
   // 字体设置 → CSS 变量（未设置时移除变量，回落到默认栈）
@@ -398,6 +410,8 @@ export function WorkspaceProvider({ children }: { children: ReactNode }) {
         activeSkillIds,
         toggleSkill,
         links,
+        precisionReferences,
+        setPrecisionReferences,
         toggleLink,
         isLinked,
         removeLinksFor,

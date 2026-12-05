@@ -1,5 +1,6 @@
 import type { ApiProfile, ProviderType, ReasoningEffort } from "./types";
 import { isTauri } from "../utils/fileio";
+import { contextWarning, DEFAULT_OUTPUT_RESERVE, estimateContext, type ContextBudget, type ContextPart } from "./contextBudget";
 import { extractErrorMessage } from "./http";
 import { consumeSse, extractDelta, extractUsage, fullFromJson, type UsageInfo } from "./sse";
 
@@ -12,17 +13,33 @@ export interface ChatTurn {
   content: string;
 }
 
-export interface ChatStreamOptions {
+export interface ChatRequestOptions {
   profile: ApiProfile;
   model: string;
-  system: string;
-  messages: ChatTurn[];
-  signal?: AbortSignal;
+  system: string | ContextPart[];
+  messages: { role: ChatTurn["role"]; content: string | ContextPart[] }[];
   /** 思考强度（off = 不带参数） */
   effort?: ReasoningEffort;
+}
+
+interface StreamCallbacks {
+  signal?: AbortSignal;
   onDelta: (text: string) => void;
   /** 思考/推理过程增量（模型支持时才有） */
   onReasoning?: (text: string) => void;
+}
+
+export type ChatStreamOptions = ChatRequestOptions & StreamCallbacks;
+
+export class ContextSendCancelled extends Error {
+  constructor() {
+    super("已取消发送，可调整上下文后重试。");
+    this.name = "ContextSendCancelled";
+  }
+}
+
+export function confirmContext(budget: ContextBudget, confirm = (message: string) => window.confirm(message)) {
+  return budget.excess === 0 || confirm(contextWarning(budget));
 }
 
 /** 各 provider 的思考强度参数映射 */
@@ -49,15 +66,19 @@ function applyEffort(
 }
 
 /** 完整错误信息（不含 API Key） */
-function toErrorMessage(status: number, statusText: string, body: string): string {
-  const detail = extractErrorMessage(body);
+function requestError(body: string, key: string, status?: number, statusText?: string): Error {
+  const clean = key ? body.split(key).join("[已隐藏]").split(encodeURIComponent(key)).join("[已隐藏]") : body;
+  const detail = extractErrorMessage(clean);
+  const contextError = /context_length_exceeded|context.window|context length|prompt is too long|input.{0,25}(too long|tokens?.{0,20}exceed)|token.{0,20}(limit|too large|exceed)|上下文.{0,10}(超|过长)/i.test(clean);
+  const prefix = contextError ? "API 拒绝了请求，内容超出模型上下文限制。请调整资料、模型或输出预留。" : "";
   const hint =
     status === 401
       ? "（API Key 无效或未授权）"
       : status === 429
         ? "（请求过于频繁或 API 配额已用尽，请稍后再试或到服务商控制台检查配额）"
         : "";
-  return `${status} ${statusText || "Request Failed"}${hint}${detail ? `：${detail}` : ""}`;
+  const summary = status ? `${status} ${statusText || "Request Failed"}${hint}` : "API 请求失败";
+  return new Error(`${prefix}${summary}${detail ? `：${detail}` : ""}`);
 }
 
 async function rawFetch(url: string, init: RequestInit): Promise<Response> {
@@ -68,103 +89,118 @@ async function rawFetch(url: string, init: RequestInit): Promise<Response> {
   return window.fetch(url, init);
 }
 
-function buildRequest(
-  provider: ProviderType,
-  opts: ChatStreamOptions,
-): { url: string; init: RequestInit } {
+export interface PreparedChatRequest {
+  url: string;
+  init: RequestInit;
+  budget: ContextBudget;
+  provider: ProviderType;
+  apiKey: string;
+}
+
+export function prepareChatRequest(opts: ChatRequestOptions): PreparedChatRequest {
+  const provider = opts.profile.type;
+  const systemParts = typeof opts.system === "string"
+    ? [{ category: "system" as const, text: opts.system }]
+    : opts.system;
+  const messageParts = opts.messages.map(({ content }, i) => typeof content === "string"
+    ? [{ category: i === opts.messages.length - 1 ? "input" as const : "history" as const, text: content }]
+    : content);
+  const join = (parts: ContextPart[]) => parts.map(({ text }) => text).join("");
+  const system = join(systemParts);
+  const messages = messageParts.map((parts, i) => ({ role: opts.messages[i].role, content: join(parts) }));
+  const prepare = (url: string, headers: Record<string, string>, body: Record<string, unknown>, reserve: number) => ({
+    url,
+    provider,
+    apiKey: opts.profile.apiKey,
+    init: { method: "POST", headers: { "Content-Type": "application/json", ...headers }, body: JSON.stringify(body) },
+    budget: estimateContext(opts.profile, reserve, systemParts, messageParts),
+  });
   const base = opts.profile.baseUrl.replace(/\/+$/, "");
   const temperature =
     typeof opts.profile.temperature === "number" ? opts.profile.temperature : undefined;
-  const maxTokens = opts.profile.maxTokens ?? undefined;
+  const maxTokens = opts.profile.maxTokens && opts.profile.maxTokens > 0 ? opts.profile.maxTokens : undefined;
 
   if (provider === "openai") {
     const body: Record<string, unknown> = {
       model: opts.model,
-      messages: [{ role: "system", content: opts.system }, ...opts.messages],
+      messages: [{ role: "system", content: system }, ...messages],
       stream: true,
+      stream_options: { include_usage: true },
       ...(temperature !== undefined && { temperature }),
       ...(maxTokens !== undefined && { max_tokens: maxTokens }),
     };
     applyEffort(provider, body, opts.effort, maxTokens);
-    return {
-      url: `${base}/chat/completions`,
-      init: {
-        method: "POST",
-        headers: {
-          "Content-Type": "application/json",
-          Authorization: `Bearer ${opts.profile.apiKey}`,
-        },
-        body: JSON.stringify(body),
-      },
-    };
+    return prepare(`${base}/chat/completions`, { Authorization: `Bearer ${opts.profile.apiKey}` },
+      body, maxTokens ?? DEFAULT_OUTPUT_RESERVE);
   }
 
   if (provider === "gemini") {
     const body: Record<string, unknown> = {
-      systemInstruction: { parts: [{ text: opts.system }] },
-      contents: opts.messages.map((m) => ({
+      systemInstruction: { parts: [{ text: system }] },
+      contents: messages.map((m) => ({
         role: m.role === "assistant" ? "model" : "user",
         parts: [{ text: m.content }],
       })),
-      ...(temperature !== undefined && {
-        generationConfig: { temperature, ...(maxTokens !== undefined && { maxOutputTokens: maxTokens }) },
-      }),
+      ...(temperature !== undefined || maxTokens !== undefined ? {
+        generationConfig: { ...(temperature !== undefined && { temperature }), ...(maxTokens !== undefined && { maxOutputTokens: maxTokens }) },
+      } : {}),
     };
     applyEffort(provider, body, opts.effort, maxTokens);
-    return {
-      url: `${base}/v1beta/models/${encodeURIComponent(opts.model)}:streamGenerateContent?alt=sse&key=${encodeURIComponent(opts.profile.apiKey)}`,
-      init: {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify(body),
-      },
-    };
+    const thinking = (body.generationConfig as { thinkingConfig?: { thinkingBudget: number } } | undefined)
+      ?.thinkingConfig?.thinkingBudget ?? 0;
+    return prepare(
+      `${base}/v1beta/models/${encodeURIComponent(opts.model)}:streamGenerateContent?alt=sse&key=${encodeURIComponent(opts.profile.apiKey)}`,
+      {}, body, (maxTokens ?? DEFAULT_OUTPUT_RESERVE) + thinking,
+    );
   }
 
   // anthropic
   const body: Record<string, unknown> = {
     model: opts.model,
-    system: opts.system,
-    messages: opts.messages,
+    system,
+    messages,
     stream: true,
-    max_tokens: maxTokens ?? 4096,
+    max_tokens: maxTokens ?? DEFAULT_OUTPUT_RESERVE,
     ...(temperature !== undefined && { temperature }),
   };
   applyEffort(provider, body, opts.effort, maxTokens);
-  return {
-    url: `${base}/v1/messages`,
-    init: {
-      method: "POST",
-      headers: {
-        "Content-Type": "application/json",
-        "x-api-key": opts.profile.apiKey,
-        "anthropic-version": "2023-06-01",
-      },
-      body: JSON.stringify(body),
-    },
-  };
+  return prepare(`${base}/v1/messages`, {
+    "x-api-key": opts.profile.apiKey, "anthropic-version": "2023-06-01",
+  }, body, Number(body.max_tokens));
 }
 
-/** 执行聊天请求；返回 {正文, 思考, usage} */
-export async function chatStream(
-  opts: ChatStreamOptions,
+export async function chatStream(opts: ChatStreamOptions) {
+  const request = prepareChatRequest(opts);
+  if (!confirmContext(request.budget)) throw new ContextSendCancelled();
+  return sendChatRequest(request, opts);
+}
+
+export async function sendChatRequest(
+  { url, init, provider, apiKey }: PreparedChatRequest,
+  opts: StreamCallbacks,
 ): Promise<{ text: string; reasoning: string; usage?: UsageInfo }> {
-  const provider = opts.profile.type;
-  const { url, init } = buildRequest(provider, opts);
-
-  let resp: Response;
-  try {
-    resp = await rawFetch(url, { ...init, signal: opts.signal });
-  } catch (e) {
-    if (opts.signal?.aborted) throw new DOMException("Aborted", "AbortError");
-    throw new Error(
-      `无法连接服务器：${e instanceof Error ? e.message : String(e)}`,
-    );
-  }
-
+  const fetchRequest = async (options: RequestInit) => {
+    try {
+      return await rawFetch(url, { ...options, signal: opts.signal });
+    } catch (e) {
+      if (opts.signal?.aborted) throw new DOMException("Aborted", "AbortError");
+      const detail = e instanceof Error ? e.message : String(e);
+      throw new Error(`无法连接服务器：${apiKey ? detail.split(apiKey).join("[已隐藏]").split(encodeURIComponent(apiKey)).join("[已隐藏]") : detail}`);
+    }
+  };
+  let resp = await fetchRequest(init);
   if (!resp.ok) {
     const body = await resp.text();
-    throw new Error(toErrorMessage(resp.status, resp.statusText, body));
+    // 一些兼容端点只接受基本流式参数。仅在服务端明确拒绝 usage 参数时重试。
+    if (provider !== "openai" || ![400, 422].includes(resp.status) ||
+        !/stream_options|include_usage/i.test(body) ||
+        !/unsupported|unknown|unexpected|unrecognized|not (supported|allowed|permitted)|extra_forbidden|extra inputs|不支持/i.test(body)) {
+      throw requestError(body, apiKey, resp.status, resp.statusText);
+    }
+    const payload = JSON.parse(String(init.body));
+    delete payload.stream_options;
+    resp = await fetchRequest({ ...init, body: JSON.stringify(payload) });
+    if (!resp.ok) throw requestError(await resp.text(), apiKey, resp.status, resp.statusText);
   }
 
   const contentType = resp.headers.get("content-type") ?? "";
@@ -175,12 +211,14 @@ export async function chatStream(
   if (!isSse || !stream) {
     const raw = await resp.text();
     const full = fullFromJson(provider, raw);
-    let usage: UsageInfo | undefined;
+    let parsed: Record<string, unknown> | undefined;
     try {
-      usage = extractUsage(provider, JSON.parse(raw) as Record<string, unknown>);
+      parsed = JSON.parse(raw) as Record<string, unknown>;
     } catch {
-      usage = undefined;
+      // 非 JSON 响应由内容解析失败处理。
     }
+    if (parsed?.error) throw requestError(raw, apiKey);
+    const usage = extractUsage(provider, parsed);
     if (full.reasoning) opts.onReasoning?.(full.reasoning);
     if (full.text) {
       opts.onDelta(full.text);
@@ -208,6 +246,7 @@ export async function chatStream(
     } catch {
       parsed = null;
     }
+    if (parsed?.error) throw requestError(data, apiKey);
     const u = extractUsage(provider, parsed);
     if (u) usage = { ...usage, ...u };
   });
