@@ -101,6 +101,11 @@ export interface WorkspaceConfig {
   path: string;
   /** 注入上下文的文件（相对路径） */
   included: string[];
+  selectionVersion?: 1;
+  unresolvedLegacy?: string[];
+  /** undefined = 默认值，null = 不限。 */
+  maxFiles?: number | null;
+  maxDepth?: number | null;
 }
 
 /** 聊天会话（ChatGPT 式多会话） */
@@ -215,11 +220,17 @@ async function persist(ws: Workspace): Promise<void> {
 }
 
 /** 合并更新工作区（浅合并），串行写盘 */
-export function updateWorkspace(patch: Partial<Workspace>): Promise<void> {
+export function updateWorkspace(
+  patch: Partial<Workspace>,
+  onError?: (error: unknown) => void,
+): Promise<void> {
   const snapshot: Workspace = { ...(cache ?? {}), ...patch };
   cache = snapshot;
   writeQueue = writeQueue
     .then(() => persist(snapshot))
-    .catch((e) => console.error("保存工作区失败：", e));
+    .catch((e) => {
+      console.error("保存工作区失败：", e);
+      onError?.(e);
+    });
   return writeQueue;
 }

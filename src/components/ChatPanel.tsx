@@ -1,7 +1,7 @@
 import { useEffect, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 import { useWorkspace } from "../storage/workspaceContext";
-import type { LinkRef } from "../storage/workspace";
+import type { LinkRef, WorkspaceConfig } from "../storage/workspace";
 import {
   EFFORT_LABELS,
   PROVIDER_LABELS,
@@ -12,7 +12,10 @@ import {
 import { useChat, type ChatMessage, type FinalizeResult } from "../features/chat/useChat";
 import { tryParseJsonObject } from "../utils/json";
 import { getBasePrompt } from "../ai/prompts";
-import { importTextSources } from "../utils/fileio";
+import { importTextSources, isTauri } from "../utils/fileio";
+import { createAttachmentMessage } from "../features/chat/messageContent";
+import { useWorkspaceFiles } from "../features/chat/useWorkspaceFiles";
+import { DEFAULT_MAX_DEPTH, DEFAULT_MAX_FILES } from "../features/chat/workspaceFiles";
 import { genId } from "../utils/id";
 import LoadingIndicator from "./LoadingIndicator";
 import { useCharacterCtx } from "../features/character/characterContext";
@@ -115,6 +118,7 @@ export default function ChatPanel({
   const presetCtx = usePresetCtx();
   const {
     sessions,
+    saveError,
     activeSessionId,
     messages,
     streaming,
@@ -148,8 +152,19 @@ export default function ChatPanel({
     body: string;
   } | null>(null);
   const [workspaceOpen, setWorkspaceOpen] = useState(false);
-  const [wsFiles, setWsFiles] = useState<{ rel: string; text: string }[]>([]);
-  const [wsLoading, setWsLoading] = useState(false);
+  const workspace = workspaceOf(feature);
+  const workspaceFiles = useWorkspaceFiles(workspace);
+  const { scan, selection: workspaceSelection } = workspaceFiles;
+  const selectedPaths = new Set(workspaceSelection?.paths);
+  const availablePaths = new Set(scan?.files.map((file) => file.relativePath));
+  const missingPaths = [...selectedPaths].filter((path) => !availablePaths.has(path));
+  const unresolvedLegacy = workspaceSelection?.unresolved ?? workspace?.unresolvedLegacy ?? [];
+  const [pickingWorkspace, setPickingWorkspace] = useState(false);
+
+  useEffect(() => {
+    if (!workspace || workspace.selectionVersion || !workspaceSelection || workspaceSelection.unresolved.length) return;
+    setWorkspace(feature, { ...workspace, included: workspaceSelection.paths, selectionVersion: 1 });
+  }, [feature, setWorkspace, workspace, workspaceSelection]);
   const [ctxOpen, setCtxOpen] = useState(false);
   const [ctxAnchor, setCtxAnchor] = useState<{ x: number; y: number } | null>(null);
   const listRef = useRef<HTMLDivElement>(null);
@@ -266,18 +281,7 @@ export default function ChatPanel({
   /** 上下文注入分段（工作区 / Skill / 联动），注入与统计共用 */
   const buildExtraParts = (): { label: string; text: string }[] => {
     const parts: { label: string; text: string }[] = [];
-    const ws = workspaceOf(feature);
-    if (ws && ws.included.length) {
-      const texts = ws.included
-        .map((rel) => wsFiles.find((x) => x.rel === rel))
-        .filter(Boolean)
-        .map((x) => `文件 ${x!.rel}：\n${x!.text.slice(0, 20000)}`);
-      if (texts.length)
-        parts.push({
-          label: "工作区",
-          text: "\n\n【工作区文件】\n" + texts.join("\n\n").slice(0, 80000),
-        });
-    }
+    if (workspaceFiles.text) parts.push({ label: "工作区", text: workspaceFiles.text });
     const active = skills.filter((s) => activeSkillIds(feature).includes(s.id));
     if (active.length)
       parts.push({
@@ -372,16 +376,16 @@ export default function ChatPanel({
     const text = input.trim();
     return [
       ...(text ? [{ role: "user" as const, content: text, id: genId() }] : []),
-      ...attachments.map(
-        (a): ChatMessage => ({
-          id: genId(),
-          role: "user",
-          content: a.name,
-          type: "file",
-          contentData: a.content.slice(0, 20000),
-        }),
-      ),
+      ...attachments.map((a) => createAttachmentMessage(genId(), a.name, a.content)),
     ];
+  };
+
+  const checkWorkspace = () => {
+    const issue = unresolvedLegacy.length
+      ? "旧工作区中有无法确认的文件，请打开工作区重新勾选并清除旧记录。"
+      : workspaceFiles.blocked;
+    if (issue) flashNotice(issue);
+    return !issue;
   };
 
   const doSend = () => {
@@ -390,6 +394,7 @@ export default function ChatPanel({
     if (items.length === 0) return;
     const sel = resolveSelection();
     if (!sel) return flashNotice("请先在顶部选择模型后再发送。");
+    if (!checkWorkspace()) return;
     const mode = controller?.phase === "ready" ? "modify" : "chat";
     const base =
       controller?.systemFor(mode) ?? getBasePrompt(customPrompts, feature);
@@ -408,6 +413,7 @@ export default function ChatPanel({
 
   const doGenerate = () => {
     if (streaming || !controller) return;
+    if (!checkWorkspace()) return;
     const sel = resolveSelection();
     if (!sel) return flashNotice("请先在顶部选择模型。");
     if (!messages.length)
@@ -427,16 +433,23 @@ export default function ChatPanel({
 
   const doRegenerate = () => {
     const sel = resolveSelection();
-    if (!sel) return;
+    if (!sel || !checkWorkspace()) return;
     userToggledRef.current.clear();
-    regenerate(sel.profile, sel.model, { effort });
+    regenerate(sel.profile, sel.model, {
+      effort,
+      system: getBasePrompt(customPrompts, feature) + workspaceFiles.text,
+    });
   };
 
   const doEditResend = () => {
     if (editingIndex === null) return;
     const sel = resolveSelection();
     if (!sel) return flashNotice("请先在顶部选择模型。");
-    editResend(editingIndex, editingText, sel.profile, sel.model, { effort });
+    if (!checkWorkspace()) return;
+    editResend(editingIndex, editingText, sel.profile, sel.model, {
+      effort,
+      system: getBasePrompt(customPrompts, feature) + workspaceFiles.text,
+    });
     setEditingIndex(null);
     setEditingText("");
   };
@@ -446,11 +459,10 @@ export default function ChatPanel({
       const files = await importTextSources();
       if (!files || files.length === 0) return;
       for (const f of files) {
-        if (f.text.length > 500_000) {
-          flashNotice(`「${f.name}」过大（>500KB 文本），已跳过。`);
-          continue;
+        let bad = 0;
+        for (let index = f.text.indexOf("\uFFFD"); index !== -1; index = f.text.indexOf("\uFFFD", index + 1)) {
+          bad++;
         }
-        const bad = (f.text.match(/\uFFFD/g) ?? []).length;
         if (bad / Math.max(1, f.text.length) > 0.02) {
           flashNotice(`「${f.name}」似乎不是文本文件，已跳过。`);
           continue;
@@ -463,49 +475,40 @@ export default function ChatPanel({
   };
 
   const pickWorkspaceDir = async () => {
+    if (!isTauri()) return flashNotice("工作区目录需要在桌面应用中打开。");
+    setPickingWorkspace(true);
     try {
       const { open } = await import("@tauri-apps/plugin-dialog");
       const path = await open({ multiple: false, directory: true });
       if (typeof path !== "string") return;
-      setWorkspace(feature, { path, included: [] });
-      await loadWorkspaceFiles(path);
+      if (path === workspace?.path) workspaceFiles.refresh();
+      else setWorkspace(feature, {
+        path, included: [], selectionVersion: 1,
+        maxFiles: workspace?.maxFiles, maxDepth: workspace?.maxDepth,
+      });
     } catch (e) {
-      flashNotice(`选择工作区失败：${e instanceof Error ? e.message : String(e)}`);
+      flashNotice(`选择工作区失败：${String(e)}`);
+    } finally {
+      setPickingWorkspace(false);
     }
   };
 
-  const loadWorkspaceFiles = async (dir: string) => {
-    setWsLoading(true);
-    try {
-      const { readDir, readTextFile } = await import("@tauri-apps/plugin-fs");
-      const EXTS = ["txt","md","json","log","csv","yaml","yml","toml","ini","xml","ts","js","py","rs","css","html"];
-      const out: { rel: string; text: string }[] = [];
-      const sep = dir.endsWith("\\") || dir.endsWith("/") ? "" : "\\";
-      const walk = async (dirPath: string, depth: number) => {
-        if (depth > 2 || out.length >= 60) return;
-        const entries = await readDir(dirPath);
-        for (const e of entries) {
-          if (out.length >= 60) return;
-          if (e.isDirectory) {
-            await walk(dirPath + sep + e.name, depth + 1);
-          } else if (EXTS.includes(e.name.split(".").pop()?.toLowerCase() ?? "")) {
-            try {
-              const text = await readTextFile(dirPath + sep + e.name);
-              if (text.length <= 400_000) out.push({ rel: e.name, text });
-            } catch {
-              /* 跳过读不了的文件 */
-            }
-          }
-        }
-      };
-      await walk(dir, 0);
-      out.sort((a, b) => a.rel.localeCompare(b.rel));
-      setWsFiles(out);
-    } catch (e) {
-      flashNotice(`读取工作区失败：${e instanceof Error ? e.message : String(e)}`);
-    } finally {
-      setWsLoading(false);
+  const updateWorkspaceSelection = (included: string[], unresolved = unresolvedLegacy) => {
+    if (!workspace) return;
+    setWorkspace(feature, { ...workspace, included, selectionVersion: 1, unresolvedLegacy: unresolved });
+  };
+
+  const saveScanLimits = (form: HTMLFormElement, config: WorkspaceConfig) => {
+    const data = new FormData(form);
+    const count = String(data.get("maxFiles") ?? "").trim();
+    const depth = String(data.get("maxDepth") ?? "").trim();
+    const maxFiles = count === "" ? null : Number(count);
+    const maxDepth = depth === "" ? null : Number(depth);
+    if ((maxFiles !== null && (!Number.isSafeInteger(maxFiles) || maxFiles < 1)) ||
+        (maxDepth !== null && (!Number.isSafeInteger(maxDepth) || maxDepth < 0))) {
+      return flashNotice("最大文件数须为正整数，深度须为非负整数。留空表示不限。");
     }
+    setWorkspace(feature, { ...config, maxFiles, maxDepth });
   };
 
   /** Token 估算：CJK ≈0.75/字，其他 ≈4字符/token（无本地 tokenizer，数值为估算） */
@@ -1019,70 +1022,86 @@ export default function ChatPanel({
           )}
           {/* 工作区面板 */}
           {workspaceOpen && (
-            <div className="absolute inset-0 z-10 bg-bg/95 p-3">
+            <div className="absolute inset-0 z-10 flex flex-col overflow-y-auto bg-bg/95 p-3">
               <div className="mb-2 flex items-center justify-between gap-2">
                 <span className="text-sm font-semibold">📂 工作区</span>
                 <div className="flex gap-2">
                   <button
                     className="btn btn-ghost"
+                    disabled={pickingWorkspace}
                     onClick={() => void pickWorkspaceDir()}
                   >
                     选择文件夹
                   </button>
-                  {workspaceOf(feature) && (
-                    <button
-                      className="btn btn-ghost"
-                      disabled={wsLoading}
-                      onClick={() => void loadWorkspaceFiles(workspaceOf(feature)!.path)}
-                    >
-                      {wsLoading ? "读取中…" : "⟳ 刷新"}
+                  {workspace && (
+                    <button className="btn btn-ghost" disabled={workspaceFiles.loading} onClick={workspaceFiles.refresh}>
+                      {workspaceFiles.loading ? "扫描中…" : "⟳ 刷新"}
                     </button>
                   )}
-                  <button className="btn" onClick={() => setWorkspaceOpen(false)}>
-                    关闭
-                  </button>
+                  {workspace && (
+                    <button className="btn btn-ghost" onClick={() => setWorkspace(feature, undefined)}>移除工作区</button>
+                  )}
+                  <button className="btn" onClick={() => setWorkspaceOpen(false)}>关闭</button>
                 </div>
               </div>
-              {workspaceOf(feature) ? (
+              {workspace ? (
                 <>
-                  <p className="mb-1 truncate text-xs text-muted" title={workspaceOf(feature)!.path}>
-                    {workspaceOf(feature)!.path} · 勾选的文件会注入本聊天的每次请求
-                  </p>
-                  <div className="space-y-1 overflow-y-auto pb-4">
-                    {wsFiles.length === 0 && (
-                      <p className="py-6 text-center text-xs text-muted">
-                        {wsLoading ? "正在读取文件…" : "此目录下没有可读取的文本文件"}
-                      </p>
+                  <p className="mb-1 truncate text-xs text-muted" title={workspace.path}>{workspace.path}</p>
+                  <form
+                    key={JSON.stringify([workspace.path, workspace.maxFiles, workspace.maxDepth])}
+                    className="mb-2 flex flex-wrap items-end gap-2 text-xs"
+                    onSubmit={(event) => { event.preventDefault(); saveScanLimits(event.currentTarget, workspace); }}
+                  >
+                    <label>最大文件数
+                      <input className="input ml-1 w-20" name="maxFiles" type="number" min="1" placeholder="不限"
+                        defaultValue={workspace.maxFiles === null ? "" : workspace.maxFiles ?? DEFAULT_MAX_FILES} />
+                    </label>
+                    <label>子目录深度
+                      <input className="input ml-1 w-20" name="maxDepth" type="number" min="0" placeholder="不限"
+                        defaultValue={workspace.maxDepth === null ? "" : workspace.maxDepth ?? DEFAULT_MAX_DEPTH} />
+                    </label>
+                    <button className="btn" type="submit">应用</button>
+                    <p className="w-full text-muted">深度 0 只扫描根目录，1 包含直接子目录。留空表示不限。仅发送勾选的文件。</p>
+                  </form>
+                  {workspaceFiles.scanError && <p role="alert" className="mb-2 text-xs">扫描失败：{workspaceFiles.scanError}</p>}
+                  {scan?.fileLimitReached && <p role="status" className="mb-1 text-xs">达到文件数上限，有文件未扫描。</p>}
+                  {scan?.depthLimitReached && <p role="status" className="mb-1 text-xs">达到深度上限，有子目录未扫描。</p>}
+                  {!!scan?.failedDirectories.length && (
+                    <p role="alert" className="mb-1 break-all text-xs">无法读取子目录：{scan.failedDirectories.join("、")}</p>
+                  )}
+                  {workspaceFiles.blocked && !workspaceFiles.scanError && (
+                    <p role="status" className="mb-1 break-all text-xs">{workspaceFiles.blocked}</p>
+                  )}
+                  {!!unresolvedLegacy.length && (
+                    <div className="mb-2 break-all text-xs">
+                      <p>无法确认旧版文件：{unresolvedLegacy.join("、")}。请按相对路径重新勾选。</p>
+                      <button type="button" className="btn btn-ghost" onClick={() => updateWorkspaceSelection([...selectedPaths], [])}>
+                        清除待确认的旧记录
+                      </button>
+                    </div>
+                  )}
+                  {missingPaths.map((path) => (
+                    <button key={path} className="btn btn-ghost text-left text-xs"
+                      onClick={() => updateWorkspaceSelection([...selectedPaths].filter((selected) => selected !== path))}>
+                      取消勾选未扫描文件：{path}
+                    </button>
+                  ))}
+                  <div className="space-y-1 pb-4">
+                    {scan && !scan.files.length && (
+                      <p className="py-6 text-center text-xs text-muted">扫描范围内没有可读取的文本文件</p>
                     )}
-                    {wsFiles.map((wf) => {
-                      const ws = workspaceOf(feature)!;
-                      const checked = ws.included.includes(wf.rel);
+                    {scan?.files.map(({ relativePath }) => {
+                      const checked = selectedPaths.has(relativePath);
                       return (
-                        <label
-                          key={wf.rel}
-                          className={
-                            "flex cursor-pointer items-center gap-2 rounded-md border px-3 py-1.5 text-xs transition-colors " +
-                            (checked
-                              ? "border-accent/60 bg-accent/10"
-                              : "border-border hover:bg-panel-2/60")
-                          }
-                        >
-                          <input
-                            type="checkbox"
-                            checked={checked}
-                            onChange={() =>
-                              setWorkspace(feature, {
-                                path: ws.path,
-                                included: checked
-                                  ? ws.included.filter((r) => r !== wf.rel)
-                                  : [...ws.included, wf.rel],
-                              })
-                            }
-                          />
-                          <span className="min-w-0 flex-1 truncate">{wf.rel}</span>
-                          <span className="shrink-0 text-muted/70">
-                            {fmtK(wf.text.length)} 字符
-                          </span>
+                        <label key={relativePath}
+                          className={`flex cursor-pointer items-center gap-2 rounded-md border px-3 py-1.5 text-xs ${checked ? "border-accent/60 bg-accent/10" : "border-border hover:bg-panel-2/60"}`}>
+                          <input type="checkbox" checked={checked} onChange={() => {
+                            const next = new Set(selectedPaths);
+                            if (checked) next.delete(relativePath);
+                            else next.add(relativePath);
+                            updateWorkspaceSelection([...next]);
+                          }} />
+                          <span className="min-w-0 break-all" title={relativePath}>{relativePath}</span>
                         </label>
                       );
                     })}
@@ -1099,6 +1118,7 @@ export default function ChatPanel({
           )}
         </div>
 
+        {saveError && <p role="alert" className="px-3 text-xs break-all">{saveError}</p>}
         {notice && (
           <div className="border-t border-border bg-danger/10 px-3 py-1.5 text-xs text-danger">
             {notice}
@@ -1203,13 +1223,12 @@ export default function ChatPanel({
                       onClick={() => {
                         setPlusOpen(false);
                         setWorkspaceOpen(true);
-                        const ws = workspaceOf(feature);
-                        if (ws) void loadWorkspaceFiles(ws.path);
+
                       }}
                     >
                       📂 工作区
                       {workspaceOf(feature)
-                        ? `（已注入 ${workspaceOf(feature)!.included.length} 文件）`
+                        ? `（已选 ${workspaceOf(feature)!.included.length} 文件）`
                         : ""}
                     </button>
                   </div>
