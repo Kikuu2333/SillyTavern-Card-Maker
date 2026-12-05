@@ -271,7 +271,7 @@ export function planWorldBookOperations(
     const op = typeof raw.op === "string" ? raw.op : "";
     const action = WORLD_BOOK_ACTIONS[op as Action] && Object.prototype.hasOwnProperty.call(WORLD_BOOK_ACTIONS, op)
       ? WORLD_BOOK_ACTIONS[op as Action] : op || "未识别操作";
-    const target = [raw.id, raw.tempId, raw.name, raw.bookId, response.bookId]
+    const target = [raw.id, raw.tempId, raw.name, asRecord(raw.fields).name, raw.bookId, response.bookId]
       .find((value): value is string => typeof value === "string") ?? "—";
     const previous = next;
     try {

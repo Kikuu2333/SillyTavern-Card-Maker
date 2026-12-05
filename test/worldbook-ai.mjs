@@ -4,7 +4,7 @@ import { normalizeWorldBookAuthoring, planWorldBookOperations } from "./tmp-book
 import { undoWorldBookOperations } from "./tmp-book-ai-undoAiOperations.mjs";
 import { buildAuthoringContext, DEFAULT_LINK_INJECTION, worldBookInventory } from "./tmp-book-ai-authoringContext.mjs";
 import { worldBookOperationRules } from "./tmp-book-ai-prompts.mjs";
-import { indexWorldBook, moveEntries, reorderEntry } from "./tmp-book-ai-folders.mjs";
+import { indexWorldBook, moveEntries, reorderEntry, reorderFolder } from "./tmp-book-ai-folders.mjs";
 import { worldBookToJsonText } from "./tmp-book-ai-worldbook.mjs";
 
 const entry = (id, folderId = null, extra = {}) => ({
@@ -187,6 +187,20 @@ test("撤销递归删除恢复原条目顺序且保留后续手工条目，保�
     assert.deepEqual(undone.entries, [...book.entries, manual]);
     assert.deepEqual([...indexWorldBook(undone).walk(null)], [...indexWorldBook(book).walk(null)]);
   }
+});
+
+test("整组撤销不改回随后手动移动的条目与手动排序过的新增目录", () => {
+  const book = nested();
+  const result = plan(book, [
+    { op: "create_folder", name: "AI 新目录", parentId: null },
+    { op: "move_entry", id: "north-entry", folderId: "s-loc" },
+  ], { allowCreateFolders: true });
+  const folderId = result.after.folders.at(-1).id;
+  const moved = moveEntries(result.after, new Set(["north-entry"]), "north");
+  const sorted = reorderFolder(moved, folderId, -1);
+  const undone = undoWorldBookOperations(sorted, result);
+  assert.equal(undone.entries.find(({ id }) => id === "north-entry").folderId, "north");
+  assert.deepEqual([...indexWorldBook(undone).children.get(null)].map(({ id }) => id), ["north", folderId, "south"]);
 });
 
 test("未改变、全部失败和部分成功可分辨，操作记录与文件夹不进标准导出", () => {
