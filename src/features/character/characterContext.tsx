@@ -44,7 +44,7 @@ interface CharacterCtx {
   addCard(): CharacterCard;
   removeActive(): void;
   duplicateCard(id: string): void;
-  importToActive(text: string): void;
+  importToActive(card: CharacterCard): void;
   controller: ChatPanelController;
   modifyField(field: string, instruction: string): Promise<ApplyResult>;
   undoDepth: number;

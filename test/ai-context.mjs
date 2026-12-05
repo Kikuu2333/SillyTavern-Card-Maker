@@ -1,9 +1,11 @@
 import assert from "node:assert/strict";
+import { createServer } from "node:http";
 import { test } from "node:test";
 import {
   buildAuthoringContext, buildWorldBookPrecisionContext, DEFAULT_LINK_INJECTION, normalizeLinkInjection,
 } from "./tmp-ai-authoringContext.mjs";
 import { chatStream, prepareChatRequest } from "./tmp-ai-chat.mjs";
+import { listProfileModels, testProfileConnection } from "./tmp-ai-provider.mjs";
 import { classifyRequestMessages, createAttachmentMessage } from "./tmp-ai-messageContent.mjs";
 import { formatWorkspaceContext } from "./tmp-ai-workspaceFiles.mjs";
 import {
@@ -283,4 +285,85 @@ test("兼容端点明确拒绝 stream_options 时只去掉 usage 参数重试", 
   const { stream_options, ...original } = bodies[0];
   assert.deepEqual(stream_options, { include_usage: true });
   assert.deepEqual(bodies[1], original);
+});
+
+test("所选模型的窗口覆盖共用默认值，普通发送和精准修改共享预留与取消检查", async (t) => {
+  const checked = [];
+  const sent = [];
+  globalThis.window = {
+    confirm(message) { checked.push(message); return checked.length > 2; },
+    async fetch(_url, init) {
+      sent.push(JSON.parse(init.body));
+      return Response.json({ choices: [{ message: { content: "OK" } }] });
+    },
+  };
+  t.after(() => { delete globalThis.window; });
+  const configuration = profile("openai", { contextTokens: 128000, maxTokens: 128, modelContextTokens: { small: 512 } });
+  const ordinary = { profile: configuration, model: "small", system: "普通聊天",
+    messages: [{ role: "user", content: long }], onDelta() {} };
+  const precision = { ...ordinary, ...buildWorldBookPrecisionContext(sources(), books[0], books[0].entries[0], {
+    mode: "off",
+  }, "只修正文") };
+  for (const request of [ordinary, precision]) {
+    assert.equal(prepareChatRequest(request).budget.window, 512);
+    assert.equal(prepareChatRequest(request).budget.outputReserve, 128);
+    assert.equal(prepareChatRequest({ ...request, model: "other" }).budget.window, 128000);
+    await assert.rejects(chatStream(request), { name: "ContextSendCancelled" });
+  }
+  assert.equal(sent.length, 0);
+  for (const request of [ordinary, precision]) {
+    await chatStream(request);
+    assert.equal(sent.at(-1).max_tokens, 128);
+    assert.deepEqual(sent.at(-1).messages, bodyOf(prepareChatRequest(request)).messages);
+  }
+  assert.equal(checked.length, 4);
+});
+
+test("无密钥本地 HTTP 模拟：模型列表、手动模型、可选参数重试和流式响应", async (t) => {
+  const calls = [];
+  const server = createServer(async (request, response) => {
+    let body = "";
+    for await (const bytes of request) body += bytes;
+    const data = body ? JSON.parse(body) : undefined;
+    calls.push({ path: request.url, auth: request.headers.authorization, data });
+    if (request.url === "/v1/models") {
+      response.setHeader("content-type", "application/json");
+      response.end(JSON.stringify({ data: [{ id: "local" }, { id: "local" }] }));
+    } else if (request.url !== "/v1/chat/completions") {
+      response.writeHead(404).end("wrong path");
+    } else if (data.stream_options || data.reasoning_effort) {
+      const rejected = data.stream_options ? "stream_options" : "reasoning_effort";
+      response.writeHead(422).end(JSON.stringify({ error: { message: "Unsupported field " + rejected } }));
+    } else if (data.stream) {
+      response.writeHead(200, { "content-type": "text/plain" });
+      response.write('data: {"choices":[{"delta":{"content":"本地"}}]}\r\n\r\n');
+      response.end('data: {"choices":[{"delta":{"content":"正常"}}]}\r\n\r\ndata: [DONE]\r\n\r\n');
+    } else {
+      response.writeHead(200, { "content-type": "application/json" });
+      response.end(JSON.stringify({ choices: [{ message: { content: "ok" } }] }));
+    }
+  });
+  await new Promise((resolve) => server.listen(0, "127.0.0.1", resolve));
+  t.after(() => { server.closeAllConnections(); server.close(); delete globalThis.window; });
+  globalThis.window = { fetch: globalThis.fetch, confirm: () => true };
+  const baseUrl = "  http://127.0.0.1:" + server.address().port + "/  ";
+  const local = profile("openai", { baseUrl, apiKey: "  ", models: ["manual-model"] });
+  assert.deepEqual(await listProfileModels(local), ["local"]);
+  assert.ok(await testProfileConnection(local) >= 0);
+
+  const options = { profile: { ...local, baseUrl: baseUrl.trim() + "v1/chat/completions" }, model: "manual-model",
+    system: "系统", messages: [{ role: "user", content: "输入" }], effort: "high", onDelta() {} };
+  assert.equal((await chatStream(options)).text, "本地正常");
+  assert.equal(calls.length, 5);
+  assert.ok(calls.every(({ auth }) => auth === undefined));
+  assert.ok(calls.slice(1).every(({ path, data }) => path === "/v1/chat/completions" && data.model === "manual-model"));
+  assert.equal(calls[2].data.reasoning_effort, "high");
+  assert.equal(calls[3].data.reasoning_effort, "high");
+  assert.equal(calls[4].data.reasoning_effort, undefined);
+  assert.equal(prepareChatRequest({ ...options, profile: { ...local, baseUrl: "localhost:11434" } }).url,
+    "http://localhost:11434/v1/chat/completions");
+  assert.equal(prepareChatRequest({ ...options, profile: { ...local, baseUrl: "https://lan.example:8443/api/v1/" } }).url,
+    "https://lan.example:8443/api/v1/chat/completions");
+  await assert.rejects(chatStream({ ...options, profile: { ...local, baseUrl: "file:///v1" } }), /HTTP 或 HTTPS/);
+  assert.equal(calls.length, 5);
 });

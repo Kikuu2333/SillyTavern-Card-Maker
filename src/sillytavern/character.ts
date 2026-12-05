@@ -1,5 +1,5 @@
 import { emptyCharacterCard, type CharacterCard } from "../types/character";
-import { tryParseJsonObject } from "../utils/json";
+import { asRecord, tryParseJsonObject } from "../utils/json";
 
 /**
  * SillyTavern 角色卡 JSON 转换。
@@ -26,7 +26,6 @@ const KNOWN_DATA_FIELDS = new Set([
   "creator",
   "character_version",
   "extensions",
-  // V3 常见字段：有 UI 价值但第一版不单独做 UI，走 extra 保留
 ]);
 
 function asString(v: unknown): string {
@@ -35,12 +34,6 @@ function asString(v: unknown): string {
 
 function asStringArray(v: unknown): string[] {
   return Array.isArray(v) ? v.filter((x): x is string => typeof x === "string") : [];
-}
-
-function asRecord(v: unknown): Record<string, unknown> {
-  return v && typeof v === "object" && !Array.isArray(v)
-    ? (v as Record<string, unknown>)
-    : {};
 }
 
 /**
@@ -54,6 +47,10 @@ export function parseCharacterCard(raw: string): CharacterCard {
 
   const card = emptyCharacterCard();
   const data = asRecord(obj.data);
+  if (!V1_FIELDS.some((field) => typeof data[field] === "string" || typeof obj[field] === "string") &&
+      !(["chara_card_v2", "chara_card_v3"].includes(String(obj.spec)) && obj.data === data)) {
+    throw new Error("JSON 中没有可识别的角色卡字段。");
+  }
 
   const pick = (field: string): unknown =>
     field in data ? data[field] : obj[field];
@@ -71,27 +68,51 @@ export function parseCharacterCard(raw: string): CharacterCard {
   card.character_version = asString(pick("character_version"));
   card.tags = asStringArray(pick("tags"));
   card.alternate_greetings = asStringArray(pick("alternate_greetings"));
-  card.extensions = asRecord(data.extensions);
+  card.extensions = asRecord(pick("extensions"));
 
-  // 未知字段保留（含 V3 的 nickname / assets / character_book 等）
-  for (const [key, value] of Object.entries(data)) {
-    if (!KNOWN_DATA_FIELDS.has(key)) card.extra[key] = value;
-  }
-
+  // 正常字段优先。V2 降级时保存的 V3 字段在再次导入时恢复。
+  const restored = asRecord(card.extensions[V3_FIELDS_EXTENSION]);
+  card.extra = Object.fromEntries([
+    ...V3_ONLY_FIELDS.filter((key) => key in restored).map((key) => [key, restored[key]]),
+    ...Object.entries(data).filter(([key]) => !KNOWN_DATA_FIELDS.has(key)),
+  ]);
+  if (!("character_book" in data) && obj.character_book !== undefined) card.extra.character_book = obj.character_book;
   return card;
 }
 
-/**
- * 构建可导出的 SillyTavern 角色卡 JSON 对象。
- * 采用 V2 双写格式：根级平铺（V1 兼容）+ 完整 data，
- * 与 SillyTavern 自身导出一致，兼容性最好。
- */
-export function buildCharacterCardJson(card: CharacterCard): Record<string, unknown> {
-  // 编辑态的 tags / 备选开场白可能含空项（逗号分隔输入的中间态），导出时清理
-  const tags = card.tags.map((t) => t.trim()).filter(Boolean);
-  const greetings = card.alternate_greetings.filter((g) => g.trim());
+export type CharacterCardVersion = "v2" | "v3";
+export const V2_FALLBACK_NOTE = "此 PNG 同时包含 Character Card V3 数据。请使用支持 V3 的客户端读取完整功能。";
+const V3_ONLY_FIELDS = [
+  "assets", "nickname", "creator_notes_multilingual", "source", "group_only_greetings",
+  "creation_date", "modification_date",
+] as const;
+const V3_FIELDS_EXTENSION = "stcm/ccv3_fields";
 
+export function characterV2LossFields(card: CharacterCard): string[] {
+  return V3_ONLY_FIELDS.filter((key) => {
+    const value = card.extra[key];
+    return value !== undefined && (key !== "group_only_greetings" || !Array.isArray(value) || value.length > 0);
+  });
+}
+
+export function characterEmbeddedAssetPaths(card: CharacterCard): Set<string> {
+  const assets: unknown[] = Array.isArray(card.extra.assets) ? card.extra.assets : [];
+  return new Set(assets.flatMap((asset) => {
+    const { uri } = asRecord(asset);
+    return typeof uri === "string" && uri.startsWith("__asset:") ? [uri.slice("__asset:".length)] : [];
+  }));
+}
+
+/** V2 保留根级兼容副本，V3 使用规范定义的外层结构。 */
+export function buildCharacterCardJson(
+  card: CharacterCard,
+  version: CharacterCardVersion = "v2",
+  book: { value: unknown } = { value: card.extra.character_book },
+): Record<string, unknown> {
+  const { character_book: _original, ...extra } = card.extra;
+  const extensions = { ...card.extensions };
   const data: Record<string, unknown> = {
+    ...extra,
     name: card.name,
     description: card.description,
     personality: card.personality,
@@ -101,23 +122,27 @@ export function buildCharacterCardJson(card: CharacterCard): Record<string, unkn
     creator_notes: card.creator_notes,
     system_prompt: card.system_prompt,
     post_history_instructions: card.post_history_instructions,
-    alternate_greetings: greetings,
-    tags,
+    alternate_greetings: card.alternate_greetings.filter((greeting) => greeting.trim()),
+    tags: card.tags.map((tag) => tag.trim()).filter(Boolean),
     creator: card.creator,
     character_version: card.character_version,
-    extensions: card.extensions,
-    ...card.extra,
+    extensions,
+    ...(book.value !== undefined && { character_book: book.value }),
   };
 
-  return {
-    spec: "chara_card_v2",
-    spec_version: "2.0",
-    ...data,
-    data,
-  };
+  if (version === "v3") {
+    data.group_only_greetings = asStringArray(data.group_only_greetings);
+    return { spec: "chara_card_v3", spec_version: "3.0", data };
+  }
+
+  const retained = Object.fromEntries(V3_ONLY_FIELDS.filter((key) => key in data).map((key) => [key, data[key]]));
+  if (Object.keys(retained).length) {
+    extensions[V3_FIELDS_EXTENSION] = { ...asRecord(extensions[V3_FIELDS_EXTENSION]), ...retained };
+    for (const key of V3_ONLY_FIELDS) delete data[key];
+  }
+  return { ...data, spec: "chara_card_v2", spec_version: "2.0", data };
 }
 
-/** 供「查看JSON」与导出文件使用 */
 export function characterCardToJsonText(card: CharacterCard): string {
   return JSON.stringify(buildCharacterCardJson(card), null, 2);
 }

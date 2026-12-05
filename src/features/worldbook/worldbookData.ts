@@ -72,6 +72,8 @@ export function normalizeWorldBook(input: unknown): WorldBook {
           ? e.position : "before";
       return {
         id,
+        ...(typeof e.sourceId === "number" || typeof e.sourceId === "string" ? { sourceId: e.sourceId } : {}),
+        ...(typeof e.sourceComment === "string" ? { sourceComment: e.sourceComment } : {}),
         folderId: nonEmptyId(e.folderId) && folderIds.has(e.folderId) ? e.folderId : null,
         ...(typeof e.displayOrder === "number" && Number.isFinite(e.displayOrder)
           ? { displayOrder: e.displayOrder } : {}),

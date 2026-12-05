@@ -23,6 +23,8 @@ export interface ApiProfile {
   maxTokens: number | null;
   /** 模型上下文长度（上下文容量显示用，默认 128000） */
   contextTokens: number | null;
+  /** 单模型窗口；旧配置继续用 profile 共用窗口。 */
+  modelContextTokens?: Record<string, number>;
 }
 
 export type FeatureKey = "character" | "worldbook" | "preset" | "json";
@@ -84,6 +86,10 @@ export function normalizeApiProfiles(input: unknown): ApiProfile[] {
       temperature: typeof obj.temperature === "number" ? obj.temperature : null,
       maxTokens: typeof obj.maxTokens === "number" ? obj.maxTokens : null,
       contextTokens: typeof obj.contextTokens === "number" ? obj.contextTokens : null,
+      modelContextTokens: obj.modelContextTokens && typeof obj.modelContextTokens === "object"
+        ? Object.fromEntries(Object.entries(obj.modelContextTokens).filter(([, tokens]) =>
+          typeof tokens === "number" && Number.isFinite(tokens) && tokens > 0))
+        : undefined,
     };
   });
 }

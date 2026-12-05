@@ -3,7 +3,6 @@ import {
   emptyCharacterCard,
   type CharacterCard,
 } from "../../types/character";
-import { parseCharacterCard } from "../../sillytavern/character";
 import { loadWorkspace, updateWorkspace } from "../../storage/workspace";
 import { genId } from "../../utils/id";
 
@@ -121,18 +120,15 @@ export function useCharacterCards() {
     if (id && cards?.some((c) => c.id === id)) setActiveId(id);
   };
 
-  const importToActive = (text: string) => {
-    const imported = parseCharacterCard(text);
+  const importToActive = (imported: CharacterCard) => {
     // 无当前卡时追加为新卡，而不是替换整表
     if (!cards || !activeCard) {
-      setCards([...(cards ?? []), imported]);
+      setCards((previous) => [...(previous ?? []), imported]);
       setActiveId(imported.id);
       return;
     }
     // 保持当前卡 id 不变（聊天与关联不丢失），内容整体替换
-    setCards(
-      cards.map((c) => (c.id === activeCard.id ? { ...imported, id: c.id } : c)),
-    );
+    setCards((previous) => previous?.map((c) => (c.id === activeCard.id ? { ...imported, id: c.id } : c)) ?? previous);
   };
 
   const status: CharacterStatus =

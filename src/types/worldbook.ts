@@ -17,6 +17,9 @@ export interface WorldBookFolder {
 
 export interface WorldBookEntry {
   id: string;
+  /** 导入文件的条目标识和独立备注。编辑器仍用自己的稳定 ID。 */
+  sourceId?: number | string;
+  sourceComment?: string;
   folderId: FolderId;
   /** 同目录内的编辑器显示顺序。未指定时沿用底层条目顺序，排在显式排序的条目之后。 */
   displayOrder?: number;

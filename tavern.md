@@ -325,3 +325,44 @@ ChatPanel 接收可选 `controller`（character/worldbook/preset 各自提供）
 - 切换联动完整、自定义和关闭，验证长正文、条数、角色描述与性格、预设的独立配置。重启后检查手选与精准修改范围恢复，并切换会话和编辑对象确认相互隔离。
 - 用大型世界书核对多级文件夹、部分选中、搜索、禁用条目、移动和重命名、删除失效引用。验证 Windows 原生附件、长文本和工作区读取，以及世界书 HTML5 拖放、条目排序、标准 JSON、编辑器备份和华灯导入。
 - 设置一个小上下文窗口，分别测试普通发送、精准修改的取消与继续。确认取消保留输入，API 拒绝时出现上下文错误。使用支持 usage 的模型验证实际输入、输出和缓存数据，同时确认其与估算独立显示。
+
+## 第一阶段第四批开发记录
+
+基于 `018494a`。角色卡导出数据从当前角色卡与显式勾选的世界书构造。工作区引用、AI 联动、附件、聊天、Skill、API 配置和封面存储键不进入卡数据。
+
+### 操作
+
+1. 打开角色卡页，使用「导入 JSON / PNG」载入旧卡，或新建角色卡。点击「导出角色卡」。
+2. 选择 JSON 或 PNG，再选 V2、V3 或 PNG 的 V2/V3 双数据块。V2 是默认选项。
+3. 按书名搜索并多选。使用「选择已联动」「全选」或「全选搜索结果」「清空选择」。联动选择需要主动点击。
+4. 如果已有内嵌书，默认只保留原书。选中新书时切换到合并，也可明确选择替换。界面显示已有、已选和预计导出的条目数。提取操作会创建独立可编辑副本，后续编辑通过重新封装应用。
+5. PNG 支持预览导入原图、选择或更换本地 PNG/JPG/JPEG/WebP，以及清除封面选择后用文字封面。导出在新文件中写入，Windows 已存在的文件不会被覆盖。导入封面在 IndexedDB 中按内容键保存。仅迁移 `workspace.json` 不会迁移图片字节。自定义封面选择作用于当前导出，源图文件保持原样。
+
+### 格式与转换
+
+| 项目 | 映射及限制 |
+| --- | --- |
+| 容器 | JSON 导出带正确 `spec` 和 `spec_version`，V2 保留根级兼容副本。PNG 使用 UTF-8 JSON → Base64 → `tEXt`。V2 写 `chara`，V3 写 `ccv3`。双块共用最终内嵌书，V2 的作者说明附有兼容提示。读双块时选有效 V3，内容损坏时可以回退到可读的 `chara`。 |
+| V3 数据 | 保留 `group_only_greetings`、昵称、资源引用、多语言说明、来源和已有时间戳。V3 补齐必填的群聊开场数组以及世界书条目的 `use_regex`。V2 将 V3 专有字段存入 `stcm/ccv3_fields`，供再次导入恢复。只认识 V2 的客户端可能忽略这些字段。 |
+| 条目 | 主次关键词分别进入 `keys` 和 `secondary_keys`，保留名称和备注、原文、常驻、选择性触发与空白条目。`disable` 取反后进入 `enabled`。`order` 写入 `insertion_order`。`priority` 若存在则独立保留。编辑器目录和显示次序没有参与注入排序。 |
+| 注入与触发 | 基本位置使用 `before_char` / `after_char`。SillyTavern 的实际数字位置（包括作者注释、深度、示例及 Outlet）写入 `extensions.position`。深度、角色、选择逻辑、概率及开关、递归、条目扫描深度、全词匹配、分组权重、计分和覆盖、持续/冷却/延迟等写入 SillyTavern 或华灯读取的扩展名。独立书中没有标准对等字段的数据在来源扩展中保留。只识别规范字段的客户端可能忽略高级设置。斜线正则保持关键词原值，其他客户端是否执行取决于各自的匹配实现。 |
+| 合并 | 先使用原内嵌书，再按工作区列表顺序追加所选书。替换时由所选列表第一本提供书级设置。每个来源只封装一次，不用标题或正文去重。保留可用数字 ID，冲突或无法兼容的 ID 分配数字并归档原值。后续书中的跨书重名分组获得独立名称。冲突的书级扫描深度、预算、递归开关以及其他书级数据存于来源扩展，运行时沿用第一来源的值或缺省值。合并会提示差异。 |
+| PNG 底图 | PNG/APNG 原图直接复制有效图像数据块，包括像素、尺寸、透明通道和非角色卡图像元数据。清除原有 `chara` 和 `ccv3` 文本块，再写本次角色卡。JPEG/WebP 经 WebView 解码，并按原解码尺寸转换为 PNG。动态 WebP 使用首帧。复用原图可保留角色显式引用且原图中存在的 `__asset:` 资源块。更换封面或导出 JSON 后，引用仍在，原图中的二进制资源不可用。 |
+
+华灯当前角色卡导入器读取 V2/V3 JSON 和 PNG，双块优先读取 `ccv3`。其内嵌书导入分支会将条目初始设为关闭，保留文件里写出的 `enabled` 值供其他客户端使用。华灯只用整数读取注入顺序，小数会按该客户端的优先级回退。SillyTavern 与华灯的内嵌书转换依赖客户端世界书设置，代码中的书级扫描深度、预算和递归独立配置在这两端可能不参与运行。 [Character Card V2](https://github.com/malfoyslastname/character-card-spec-v2/blob/main/spec_v2.md) · [Character Card V3](https://github.com/kwaroran/character-card-spec-v3/blob/main/SPEC_V3.md) · [SillyTavern PNG](https://github.com/SillyTavern/SillyTavern/blob/82b64a45c34facbc98ff4b9f33c067d3ccab6a17/src/character-card-parser.js) · [SillyTavern 内嵌书](https://github.com/SillyTavern/SillyTavern/blob/82b64a45c34facbc98ff4b9f33c067d3ccab6a17/public/scripts/world-info.js#L5617) · [华灯角色导入](https://github.com/MiaoWuNYA/rikkahub-sillytavern-android/blob/e5006f36cf50451c1598f922cc0eacca40b04ac6/app/src/main/java/me/rerere/rikkahub/ui/pages/assistant/detail/AssistantImporter.kt#L751) · [华灯 PNG](https://github.com/MiaoWuNYA/rikkahub-sillytavern-android/blob/e5006f36cf50451c1598f922cc0eacca40b04ac6/app/src/main/java/me/rerere/rikkahub/utils/ImageUtils.kt#L298)
+
+### 本地 API 和上下文容量
+
+- OpenAI Compatible 在服务无需认证时可留空 Key。环回地址可以只填 `http://localhost:11434` 或 `http://127.0.0.1:端口`，应用会补上 `/v1`。局域网或其他自定义地址保留填写的服务路径。可以拉取模型列表，也可手填模型。只在服务明确拒绝可选的流式计量或思考强度参数时重试。
+- 在「设置 → API 配置」的模型行填写上下文窗口。留空使用 Profile 的默认窗口，仍为空则估算用 128,000。Max Tokens 独立决定输出上限与预留。普通聊天和精准修改发送前按已选模型预检，超限可取消或确认，不截断原文。
+- 已用无密钥本地 HTTP 模拟验证。本次没有原报告的服务端名称、版本、完整 Base URL、模型名和实际报错，仍需在原服务重测。如果仍失败，提供上述信息及 HTTP 状态或去除密钥后的响应片段。原生 HTTP 权限与 TLS 校验沿用现有配置。
+
+### 测试与实机验收
+
+自动化运行 `pnpm exec tsc --noEmit`、`pnpm build`、前三批回归、`pnpm test:character-export` 和 `pnpm test:character-cover`。封面浏览器测试使用合成图，校验 JPEG、透明 WebP、重新加载后复用导入封面和双块内嵌书。可通过 `CHROMIUM_BIN` 指定 Chromium 或 Chrome 的可执行文件。Windows Artifact 由同一 PR 对应的 Windows x64 NSIS 工作流生成。
+
+- 用 PR 最新提交的 NSIS 安装包在 Windows 10/11 升级。确认旧存档、API、附件、工作区目录、嵌套世界书、联动及精准修改仍可使用。
+- 导入合成 V2/V3 JSON 及三种 PNG。关闭并重新打开应用，确认编辑后仍可复用原图和原内嵌书。用中文及含空格路径验证原生文件选择、另存和保护已有文件。
+- 选择透明 PNG、JPG/JPEG、透明 WebP，预览、更换、清除。确认导出图的尺寸、透明度、画面和当前卡块。用自带旧角色卡元数据的 PNG 检查只读到当前卡。
+- 分别用 SillyTavern 和华灯导入五种组合。验证无新增书、单书、多书、原书保留/合并/替换，以及空白与关闭条目。华灯中按需启用，核对主次关键词、触发、位置、概率、分组、递归、持续/冷却/延迟。核对两个客户端使用各自全局世界书设置时的行为。
+- 用原报告的本地 API 重新测试拉取模型、手动模型、连接和聊天。选较小的模型窗口并附上足量的资料，验证普通聊天和精准修改都在发送前提示，取消与继续均正确执行。

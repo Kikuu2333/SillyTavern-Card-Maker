@@ -164,6 +164,7 @@ export function useWorldBooks() {
     removeEntries,
     duplicateEntries,
     importFromText: importToActive,
+    appendBook,
     restoreBackup: (text: string) => appendBook(readWorldBookBackup(text)),
     createFolder: (name: string, parentId: FolderId) => {
       const id = genId();

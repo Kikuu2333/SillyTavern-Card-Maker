@@ -1,9 +1,13 @@
 import { useState, type ReactNode } from "react";
 import { useCharacterCtx } from "../features/character/characterContext";
 import { useWorkspace } from "../storage/workspaceContext";
-import { characterCardToJsonText } from "../sillytavern/character";
-import { importTextFile, exportTextFile, exportBinaryFile } from "../utils/fileio";
-import { buildPngCard } from "../utils/pngcard";
+import { characterEmbeddedAssetPaths, parseCharacterCard } from "../sillytavern/character";
+import { prepareCharacterExport } from "../sillytavern/characterExport";
+import { pickLocalFile } from "../utils/fileio";
+import { readPngCard, writePngCard } from "../utils/pngcard";
+import { saveImportedCover } from "../features/character/coverStorage";
+import { CharacterExportDialog } from "../features/character/CharacterExportDialog";
+import { useWorldBookCtx } from "../features/worldbook/worldbookContext";
 import LinkPanel from "../components/LinkPanel";
 
 const STATUS_LABEL = {
@@ -26,8 +30,12 @@ export default function CharacterPage() {
     duplicateCard,
     importToActive,
   } = useCharacterCtx();
-  const { pushSnapshot } = useWorkspace();
+  const { pushSnapshot, isLinked } = useWorkspace();
+  const { books, appendBook } = useWorldBookCtx();
   const [showJson, setShowJson] = useState(false);
+  const [exportOpen, setExportOpen] = useState(false);
+  const [importing, setImporting] = useState(false);
+  const [notice, setNotice] = useState("");
   const [linkOpen, setLinkOpen] = useState(false);
   const [error, setError] = useState("");
 
@@ -40,6 +48,9 @@ export default function CharacterPage() {
         <button className="btn btn-primary" onClick={addCard}>
           + 新建角色卡
         </button>
+        <button className="btn" disabled={importing} onClick={() => void handleImport(false)}>导入 JSON / PNG</button>
+        {error && <p role="alert" className="text-sm text-danger">{error}</p>}
+        {notice && <p className="text-xs text-muted">{notice}</p>}
       </div>
     );
   }
@@ -50,61 +61,36 @@ export default function CharacterPage() {
   const cardLabel = (c: { name: string }, i: number) =>
     c.name.trim() || `未命名角色 ${i + 1}`;
 
-  const handleImport = async () => {
-    if (hasContent && !window.confirm("导入将替换当前这张卡的内容，是否继续？"))
-      return;
+  async function handleImport(replacing: boolean) {
+    if (replacing && !window.confirm("导入将替换当前这张卡的内容，是否继续？")) return;
+    setImporting(true);
+    setError("");
+    setNotice("");
     try {
-      const file = await importTextFile(["json"]);
+      const file = await pickLocalFile(["json", "png"]);
       if (!file) return;
-      importToActive(file.text);
-      setError("");
-    } catch (e) {
-      setError(`导入失败：${e instanceof Error ? e.message : String(e)}`);
+      if (/\.png$/i.test(file.name)) {
+        const image = new Uint8Array(await file.arrayBuffer());
+        const { json, usedFallback } = readPngCard(image);
+        const card = parseCharacterCard(json);
+        const notices: string[] = [];
+        if (usedFallback) notices.push("PNG 的 ccv3 数据不可读，已使用 chara 数据。");
+        try {
+          card.coverId = await saveImportedCover(writePngCard(image, {}, characterEmbeddedAssetPaths(card)));
+        } catch {
+          notices.push("角色卡已导入。封面保存失败，重新导出时可另选封面。");
+        }
+        importToActive(card);
+        setNotice(notices.join(" "));
+      } else {
+        importToActive(parseCharacterCard(await file.text()));
+      }
+    } catch (err) {
+      setError("导入失败：" + (err instanceof Error ? err.message : String(err)));
+    } finally {
+      setImporting(false);
     }
-  };
-
-  const handleExport = async () => {
-    // 导出前预检：关键字段为空时提醒（需求：防半成品卡进 ST）
-    const missing: string[] = [];
-    if (!activeCard.name.trim()) missing.push("角色名称");
-    if (!activeCard.description.trim()) missing.push("描述");
-    if (!activeCard.first_mes.trim()) missing.push("首条消息");
-    if (
-      missing.length &&
-      !window.confirm(
-        `以下关键字段仍为空：${missing.join("、")}。\n确定仍要导出吗？`,
-      )
-    )
-      return;
-    try {
-      const name = (activeCard.name.trim() || "character") + ".json";
-      await exportTextFile(name, characterCardToJsonText(activeCard));
-      setError("");
-    } catch (e) {
-      setError(`导出失败：${e instanceof Error ? e.message : String(e)}`);
-    }
-  };
-
-  const handleExportPng = async () => {
-    const missing: string[] = [];
-    if (!activeCard.name.trim()) missing.push("角色名称");
-    if (!activeCard.first_mes.trim()) missing.push("首条消息");
-    if (
-      missing.length &&
-      !window.confirm(`以下关键字段仍为空：${missing.join("、")}。\n确定仍要导出吗？`)
-    )
-      return;
-    try {
-      const png = await buildPngCard(
-        activeCard.name,
-        characterCardToJsonText(activeCard),
-      );
-      await exportBinaryFile((activeCard.name.trim() || "character") + ".card.png", png);
-      setError("");
-    } catch (e) {
-      setError(`PNG 导出失败：${e instanceof Error ? e.message : String(e)}`);
-    }
-  };
+  }
 
   const handleRemove = () => {
     const idx = cards.findIndex((c) => c.id === activeId);
@@ -170,25 +156,23 @@ export default function CharacterPage() {
             : "修改后自动保存"}
         </span>
         <div className="flex-1" />
-        <button className="btn" onClick={() => void handleImport()}>
-          导入JSON
+        <button className="btn" disabled={importing} onClick={() => void handleImport(hasContent || Boolean(activeCard.coverId) || Object.keys(activeCard.extra).length > 0)}>
+          导入 JSON / PNG
         </button>
         <button className="btn" onClick={() => setShowJson(true)}>
           查看JSON
         </button>
-        <button className="btn btn-primary" onClick={() => void handleExport()}>
-          导出JSON
-        </button>
-        <button className="btn" onClick={() => void handleExportPng()} title="导出 SillyTavern 通用 PNG 角色卡">
-          导出PNG
+        <button className="btn btn-primary" onClick={() => setExportOpen(true)}>
+          导出角色卡
         </button>
         <button className="btn text-danger" onClick={handleRemove} title="删除当前卡">
           删除
         </button>
       </div>
 
+      {notice && <p role="status" className="border-b border-border px-4 py-2 text-xs text-muted">{notice}</p>}
       {error && (
-        <div className="border-b border-border bg-danger/10 px-4 py-2 text-xs text-danger">
+        <div role="alert" className="border-b border-border bg-danger/10 px-4 py-2 text-xs text-danger">
           {error}
         </div>
       )}
@@ -378,9 +362,14 @@ export default function CharacterPage() {
 
       {showJson && (
         <JsonPreview
-          json={characterCardToJsonText(card)}
+          json={prepareCharacterExport(card, [], "keep", { container: "json", version: "v2" }).json}
           onClose={() => setShowJson(false)}
         />
+      )}
+      {exportOpen && (
+        <CharacterExportDialog key={card.id} card={card} books={books ?? []}
+          isLinked={(id) => isLinked({ kind: "character", id: card.id }, { kind: "worldbook", id })}
+          onExtract={appendBook} onClose={() => setExportOpen(false)} />
       )}
       {linkOpen && (
         <LinkPanel

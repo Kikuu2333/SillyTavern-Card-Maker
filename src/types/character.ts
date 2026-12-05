@@ -30,6 +30,8 @@ export interface CharacterCard {
   extra: Record<string, unknown>;
   /** 导入文件中 data.extensions 的原值，导出时原样写回 */
   extensions: Record<string, unknown>;
+  /** IndexedDB 键。图片字节独立保存，此字段只在编辑器使用。 */
+  coverId?: string;
 }
 
 export const CHARACTER_TEXT_FIELDS = [
