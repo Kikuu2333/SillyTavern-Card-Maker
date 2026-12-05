@@ -1,4 +1,4 @@
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import { PAGES, type PageId } from "./types";
 import ChatPanel from "./components/ChatPanel";
 import CharacterPage from "./pages/CharacterPage";
@@ -37,6 +37,19 @@ export default function App() {
   const character = useCharacterCtx();
   const worldbook = useWorldBookCtx();
   const preset = usePresetCtx();
+
+  useEffect(() => {
+    // 原生拖放关闭后，拦截外部文件的默认导航。附件仍通过文件选择器导入。
+    const preventFileNavigation = (event: DragEvent) => {
+      if (event.dataTransfer?.types.includes("Files")) event.preventDefault();
+    };
+    window.addEventListener("dragover", preventFileNavigation);
+    window.addEventListener("drop", preventFileNavigation);
+    return () => {
+      window.removeEventListener("dragover", preventFileNavigation);
+      window.removeEventListener("drop", preventFileNavigation);
+    };
+  }, []);
 
   // 自动保存时间：显示最近一次保存（三个编辑域取最大）
   const savedTimes = [character.savedAt, worldbook.savedAt, preset.savedAt].filter(

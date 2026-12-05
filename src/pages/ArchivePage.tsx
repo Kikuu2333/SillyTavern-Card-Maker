@@ -39,7 +39,7 @@ export default function ArchivePage() {
         <h1 className="text-base font-semibold">存档</h1>
         <p className="mt-1 text-xs leading-5 text-muted">
           每个对象自动/手动各保留最新一份存档：正式生成前自动保存；页面工具栏「💾 存档」可手动保存。
-          恢复会把快照内容写回对应的角色卡 / 世界书 / 预设。
+          恢复会把快照内容写回对应对象。世界书存档包含文件夹和显示顺序，也可恢复已删除的世界书。
         </p>
 
         {total === 0 && (
@@ -77,7 +77,11 @@ export default function ArchivePage() {
                       </div>
                       <button
                         className="btn btn-primary"
-                        onClick={() => g.restore(s.data)}
+                        onClick={() => {
+                          if (g.feature !== "worldbook" || window.confirm("恢复世界书存档？已有的同一本世界书将被存档内容替换。")) {
+                            g.restore(s.data);
+                          }
+                        }}
                         title="把此快照写回对应对象"
                       >
                         恢复

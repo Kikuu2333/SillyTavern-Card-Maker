@@ -2,6 +2,8 @@ import assert from "node:assert";
 import { parseCharacterCard, buildCharacterCardJson } from "./character.mjs";
 import { parseWorldBook, buildWorldBookJson } from "./worldbook.mjs";
 import { parsePreset, buildPresetJson } from "./preset.mjs";
+import { buildPngCard } from "./tmp-converter-pngcard.mjs";
+import { newEntry, newWorldBook } from "./tmp-converter-worldbook.mjs";
 
 // 1. V1 平铺导入
 const v1 =
@@ -126,5 +128,84 @@ assert.equal(psOut.prompts.length, 3);
 assert.equal(psOut.prompt_order[0].order.length, 3);
 assert.equal(psOut.prompt_order[0].order[1].identifier, "chatHistory");
 assert.equal(psOut.prompts[2].injection_position, 1); // 未知字段写回
+
+// 12. 手动创建的空白条目以及各种关键词组合，保持为合法的标准条目。
+const blank = newEntry();
+const keywordBook = {
+  ...newWorldBook(),
+  entries: [
+    blank,
+    { ...newEntry(), keys: ["甲"] },
+    { ...newEntry(), keys: ["甲", "乙"] },
+    { ...newEntry(), keys: ["甲", "乙"], secondaryKeys: ["丙", "丁"] },
+  ],
+};
+const exportedKeywords = Object.values(buildWorldBookJson(keywordBook).entries);
+assert.deepEqual(exportedKeywords.map((entry) => entry.key), [[], ["甲"], ["甲", "乙"], ["甲", "乙"]]);
+assert.deepEqual(exportedKeywords.map((entry) => entry.keysecondary), [[], [], [], ["丙", "丁"]]);
+assert.deepEqual(exportedKeywords.map((entry) => entry.uid), [0, 1, 2, 3]);
+assert.equal(exportedKeywords[0].comment, "");
+assert.equal(exportedKeywords[0].content, "");
+assert.equal(exportedKeywords[0].disable, false);
+assert.equal(exportedKeywords[0].constant, false);
+assert.equal(exportedKeywords[0].selective, true);
+assert.equal(exportedKeywords[0].selectiveLogic, 0);
+assert.equal(exportedKeywords[0].probability, 100);
+assert.equal(exportedKeywords[0].useProbability, true);
+assert.equal(exportedKeywords[0].depth, 4);
+assert.equal(exportedKeywords[0].position, 0);
+assert.equal(exportedKeywords[0].order, 100);
+assert.equal(exportedKeywords[0].preventRecursion, false);
+assert.equal(exportedKeywords[0].excludeRecursion, false);
+assert.equal(exportedKeywords[0].delayUntilRecursion, 0);
+assert.equal(exportedKeywords[0].scanDepth, null);
+assert.deepEqual(exportedKeywords[0].triggers, []);
+
+// 13. 导入和正文编辑后，显式触发参数及扩展往返保留。
+const triggerSpec = {
+  key: ["甲", "乙"], keysecondary: ["丙"], selective: false, selectiveLogic: 3, order: 19,
+  position: 4, depth: 9, disable: true, constant: false, probability: 0, useProbability: false,
+  excludeRecursion: true, preventRecursion: false, delayUntilRecursion: true, sticky: 0, cooldown: 4,
+  caseSensitive: false, matchWholeWords: true, group: "实例", groupWeight: 16, triggers: ["normal"],
+  extensions: { custom: { a: 1 } }, unknown_vendor_field: ["synthetic"],
+};
+const editable = parseWorldBook(JSON.stringify([{ ...triggerSpec, content: "旧正文" }, { content: "第二条" }]));
+assert.equal(editable.entries.length, 2);
+editable.entries[0] = { ...editable.entries[0], content: "新正文" };
+const edited = buildWorldBookJson(editable).entries["0"];
+assert.equal(edited.content, "新正文");
+for (const [key, value] of Object.entries(triggerSpec)) assert.deepEqual(edited[key], value, key);
+assert.equal(edited.folderId, undefined);
+assert.equal(edited.displayOrder, undefined);
+
+// 14. PNG 角色卡写入 chara 块，提取的角色卡 JSON 可以交给现有导入器。
+const basePng = Buffer.from("iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+aV1sAAAAASUVORK5CYII=", "base64");
+globalThis.document = {
+  createElement(tag) {
+    assert.equal(tag, "canvas");
+    return {
+      getContext: () => ({
+        createLinearGradient: () => ({ addColorStop() {} }),
+        fillRect() {},
+        fillText() {},
+      }),
+      toBlob: (callback) => callback(new Blob([basePng], { type: "image/png" })),
+    };
+  },
+};
+try {
+  const card = buildCharacterCardJson({ ...c4, name: "示例角色" });
+  const png = Buffer.from(await buildPngCard(card.name, JSON.stringify(card)));
+  assert.deepEqual(png.subarray(0, 33), basePng.subarray(0, 33));
+  const end = 33 + 12 + png.readUInt32BE(33);
+  assert.equal(png.toString("ascii", 37, 41), "tEXt");
+  assert.equal(png.toString("ascii", 41, 47), "chara\0");
+  assert.deepEqual(png.subarray(end), basePng.subarray(33));
+  const json = Buffer.from(png.toString("ascii", 47, end - 4), "base64").toString("utf8");
+  assert.deepEqual(JSON.parse(json), card);
+  assert.equal(parseCharacterCard(json).name, "示例角色");
+} finally {
+  delete globalThis.document;
+}
 
 console.log("ALL PASS ✔");
