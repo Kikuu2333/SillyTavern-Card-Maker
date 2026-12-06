@@ -1,3 +1,4 @@
+import type { RegexLibrary } from "../types/regex";
 import { isTauri } from "../utils/fileio";
 import type { ApiProfile, FeatureKey } from "../ai/types";
 import type { LinkInjection, PrecisionReferences } from "../ai/authoringContext";
@@ -150,6 +151,7 @@ export interface Workspace {
   /** 多角色卡工作区 */
   characters?: unknown[];
   activeCharacterId?: string;
+  regexLibrary?: RegexLibrary;
   apiProfiles?: ApiProfile[];
   /** 每个功能选择的 profile id */
   activeProfileIds?: Partial<Record<FeatureKey, string>>;

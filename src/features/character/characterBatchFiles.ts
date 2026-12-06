@@ -1,3 +1,4 @@
+import type { PackagedRegex } from "../regex/characterRegex";
 import type { CharacterCard } from "../../types/character";
 import type { WorldBook } from "../../types/worldbook";
 import { prepareCharacterExport, renderCharacterPng, type CharacterExportFormat } from "../../sillytavern/characterExport";
@@ -7,7 +8,7 @@ import { findEditableCharacterBook, type BookPackagingSelection } from "./embedd
 
 export function characterBatchFiles(
   card: CharacterCard, books: readonly WorldBook[], packaging: BookPackagingSelection,
-  formats: readonly CharacterExportFormat[],
+  formats: readonly CharacterExportFormat[], regex?: PackagedRegex,
 ): BatchFile[] {
   const editable = findEditableCharacterBook(card, books);
   const selected = books.filter(({ id }) => packaging.ids.has(id));
@@ -16,7 +17,7 @@ export function characterBatchFiles(
     fallback: "character",
     extension: format.container === "json" ? "json" : "card.png",
     contents: async () => {
-      const { json, payloads } = prepareCharacterExport(card, selected, packaging.mode, format, editable);
+      const { json, payloads } = prepareCharacterExport(card, selected, packaging.mode, format, editable, regex);
       if (format.container === "json") return { data: json };
 
       if (card.coverId) {

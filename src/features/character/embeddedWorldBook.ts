@@ -1,6 +1,7 @@
 import { extractCharacterBook, getEmbeddedBook, type EmbeddedBookMode } from "../../sillytavern/characterBook";
 import type { Link } from "../../storage/workspace";
 import type { CharacterCard } from "../../types/character";
+import { isEmbeddedResourceOf } from "./embeddedSource";
 import type { WorldBook } from "../../types/worldbook";
 
 export interface BookPackagingSelection {
@@ -9,7 +10,7 @@ export interface BookPackagingSelection {
 }
 
 export function findEditableCharacterBook(card: CharacterCard, books: readonly WorldBook[]) {
-  return books.find((book) => book.id === card.embeddedWorldBookId && book.embeddedFromCardId === card.id);
+  return books.find((book) => isEmbeddedResourceOf(book, card.id, card.embeddedWorldBookId));
 }
 
 export function defaultBookPackaging(card: CharacterCard, books: readonly WorldBook[]): BookPackagingSelection {

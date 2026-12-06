@@ -1,4 +1,7 @@
 import { loadImportedCover, saveImportedCover } from "../src/features/character/coverStorage";
+import { characterBatchFiles } from "../src/features/character/characterBatchFiles";
+import { packageCharacterRegex } from "../src/features/regex/characterRegex";
+import { createRegexResource } from "../src/features/regex/regexData";
 import { parseCharacterCard } from "../src/sillytavern/character";
 import { prepareCharacterExport, renderCharacterPng } from "../src/sillytavern/characterExport";
 import { parseWorldBook } from "../src/sillytavern/worldbook";
@@ -76,6 +79,24 @@ async function verify() {
   assert(JSON.parse(readPngCard(png).json).data.name === card.name, "恢复的导入原图应可再封装。");
   const pixels = await decoded(new Blob([png as BlobPart], { type: "image/png" }));
   assert(pixels.width === 36 && pixels.height === 19, "恢复的原图应保留尺寸。");
+
+  const first = createRegexResource();
+  const second = createRegexResource();
+  const group = { id: "test-group", name: "浏览器测试组", scriptIds: [second.id, first.id] };
+  const groupedCard = { ...card, coverId: stored, regexAssociations: [{ kind: "group" as const, id: group.id }] };
+  const packaged = packageCharacterRegex(groupedCard, { entries: [first, second], folders: [], groups: [group] });
+  const formats = [{ container: "png", version: "v2" }, { container: "png", version: "v3" },
+    { container: "png", version: "dual" }] as const;
+  const batch = characterBatchFiles(groupedCard, [], { mode: "keep", ids: new Set() }, formats, packaged);
+  for (const [index, format] of formats.entries()) {
+    const single = prepareCharacterExport(groupedCard, [], "keep", format, undefined, packaged);
+    const bytes = await renderCharacterPng(card.name, single.payloads, { png: cover, original: true });
+    const { data } = await batch[index].contents();
+    assert(data instanceof Uint8Array && data.length === bytes.length && data.every((byte, i) => byte === bytes[i]),
+      "单张和批量 PNG 应采用相同的动态组脚本及封装顺序。");
+    const scripts = JSON.parse(readPngCard(data).json).data.extensions.regex_scripts;
+    assert(scripts[0].id === second.script.id && scripts[1].id === first.script.id, "导出顺序应采用动态组当前顺序。");
+  }
   await fetch("/result", { method: "POST", body: "PASS" });
 }
 

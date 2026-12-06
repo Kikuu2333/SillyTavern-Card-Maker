@@ -18,6 +18,7 @@ import {
 } from "../../ai/prompts";
 import { tryParseJsonObject } from "../../utils/json";
 import { useWorkspace } from "../../storage/workspaceContext";
+import { cardRegexAssociations } from "../regex/characterRegex";
 
 /**
  * 角色卡域上下文：表单状态（useCharacterCards）+ AI 动作（生成/修改/字段修改/撤销）。
@@ -104,7 +105,11 @@ export function CharacterProvider({ children }: { children: ReactNode }) {
     if (!item || !cards) return;
     setUndoDepth(undoStackRef.current.length);
     setCards(cards.map((c) => (c.id === item.cardId
-      ? { ...item.card, embeddedWorldBookId: c.embeddedWorldBookId }
+      ? {
+        ...item.card, embeddedWorldBookId: c.embeddedWorldBookId,
+        regexAssociations: cardRegexAssociations(c), regexIds: undefined,
+        embeddedRegexIds: c.embeddedRegexIds, embeddedRegexSourceCardId: c.embeddedRegexSourceCardId,
+      }
       : c)));
   }, [cards, setCards]);
 
@@ -234,7 +239,9 @@ export function CharacterProvider({ children }: { children: ReactNode }) {
       const targetId = d?.targetId ?? "";
       const cardData = d?.card;
       if (!targetId || !cardData || !cards) return;
-      setCards(cards.map((c) => (c.id === targetId ? { ...cardData } : c)));
+      setCards(cards.map((c) => (c.id === targetId
+        ? { ...cardData, regexAssociations: cardRegexAssociations(cardData), regexIds: undefined }
+        : c)));
       setLastGenerate(null);
     },
     [cards, setCards],

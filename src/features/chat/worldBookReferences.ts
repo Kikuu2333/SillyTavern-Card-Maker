@@ -33,7 +33,7 @@ export function normalizeWorldBookReferences(value?: Partial<WorldBookReferences
 }
 
 export function resolveBookSelection(
-  index: ReturnType<typeof indexWorldBook>, selection: BookSelection,
+  index: ReturnType<typeof indexWorldBook<WorldBookEntry>>, selection: BookSelection,
 ): WorldBookEntry[] {
   const folders = selection.folders.filter((id) => index.foldersById.has(id));
   const excluded = new Set(selection.excluded);
@@ -60,7 +60,7 @@ export function toggleReferenceEntry(selection: BookSelection, id: string, check
 }
 
 export function toggleReferenceFolder(
-  index: ReturnType<typeof indexWorldBook>, selection: BookSelection, id: string, checked: boolean,
+  index: ReturnType<typeof indexWorldBook<WorldBookEntry>>, selection: BookSelection, id: string, checked: boolean,
 ): BookSelection {
   const descendants = new Set([id, ...Array.from(index.walk(id), ({ folder }) => folder.id)]);
   const entries = index.entriesInFolder(id, true);
@@ -79,7 +79,7 @@ export function toggleReferenceFolder(
   };
 }
 
-export function countSelectedByFolder(index: ReturnType<typeof indexWorldBook>, entries: WorldBookEntry[]) {
+export function countSelectedByFolder(index: ReturnType<typeof indexWorldBook<WorldBookEntry>>, entries: WorldBookEntry[]) {
   const counts = new Map<FolderId, number>();
   for (const entry of entries) counts.set(entry.folderId, (counts.get(entry.folderId) ?? 0) + 1);
   for (const { folder } of [...index.walk(null)].reverse()) {
