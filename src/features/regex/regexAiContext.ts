@@ -17,7 +17,7 @@ export const regexAiRules = [
 ].join("\n");
 
 type Kind = "script" | "sample" | "group" | "template" | "card" | "field";
-export interface RegexReferenceItem { key: string; label: string; kind: Kind; content(): unknown; }
+export interface RegexReferenceItem { key: string; label: string; kind: Kind; members?: string[]; content(): unknown; }
 const reference = (kind: Kind, ids: string[], label: string, content: () => unknown): RegexReferenceItem =>
   ({ key: JSON.stringify([kind, ...ids]), kind, label, content });
 
@@ -30,7 +30,10 @@ export function listRegexReferences(library: RegexLibrary, cards: readonly Chara
       ...entry.samples.map((sample) => reference("sample", [entry.id, sample.id], "专属样本 · " + entry.script.scriptName + " / " + sample.name,
         () => ({ resourceId: entry.id, sample }))),
     ]),
-    ...library.groups.map((group) => reference("group", [group.id], "正则组 · " + group.name, () => group)),
+    ...library.groups.map((group) => ({
+      ...reference("group", [group.id], "正则组 · " + group.name, () => group),
+      members: group.scriptIds.map((id) => JSON.stringify(["script", id])),
+    })),
     ...templates.map((template) => reference("template", [template.id], "公共模板 · " + template.name, () => template)),
     ...cards.flatMap((card) => [
       reference("card", [card.id], "角色卡 · " + card.name, () => ({
@@ -53,7 +56,7 @@ export function targetContext(library: RegexLibrary, target: RegexAiTarget, acti
   const selection = target.scope === "selection" ? target.selection : undefined;
   const current = active ? {
     id: active.id,
-    fields: selection ? undefined : {
+    fields: selection && !include ? undefined : {
       ...active.script, replaceString: include ? active.script.replaceString : undefined,
     },
     replacementLength: active.script.replaceString.length,
@@ -73,7 +76,7 @@ export function testReferencePart(value: WorkbenchReference, mode: "off" | "summ
     name, options, input: full ? input : undefined, inputLength: input.length,
     output: full ? output ?? step?.result?.output : undefined, outputLength: (output ?? step?.result?.output)?.length,
     expected: full ? expected : undefined, expectedLength: expected?.length,
-    source: step?.source, stage: step?.stage, error: step?.error, skipped: step?.result?.skipped,
+    source: step?.source, stage: step?.stage, configuration: step?.configuration, error: step?.error, skipped: step?.result?.skipped,
     matches: full ? step?.result?.matches : undefined, matchCount: step?.result?.matches.length,
     unresolvedMacros: step?.result?.unresolvedMacros,
   }) }];

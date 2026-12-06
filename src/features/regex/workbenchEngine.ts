@@ -15,6 +15,8 @@ export interface WorkbenchScript {
 export interface WorkbenchStep extends Omit<WorkbenchScript, "script"> {
   input: string;
   stage: RegexTestOptions["stage"];
+  configuration?: Pick<RegexScript, "disabled" | "markdownOnly" | "promptOnly" | "placement" |
+    "runOnEdit" | "substituteRegex" | "minDepth" | "maxDepth">;
   result?: RegexTestResult;
 }
 export interface WorkbenchRun {
@@ -89,6 +91,8 @@ export async function runWorkbench(
       const step: WorkbenchStep = { ...entry, input: current, stage };
       try {
         if (script) {
+          const { disabled, markdownOnly, promptOnly, placement, runOnEdit, substituteRegex, minDepth, maxDepth } = script;
+          step.configuration = { disabled, markdownOnly, promptOnly, placement, runOnEdit, substituteRegex, minDepth, maxDepth };
           const stageOptions = { ...options, stage };
           const skipped = regexSkippedReason(script, current, stageOptions);
           step.result = skipped

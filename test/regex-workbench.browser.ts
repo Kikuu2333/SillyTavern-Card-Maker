@@ -180,12 +180,26 @@ async function run() {
     if (!String(request).includes("/mock/chat/completions")) return realFetch(request, init);
     const body = String(init?.body);
     check(body.includes("正则"), "Missing policy context in model request");
+    check(body.includes("Fixture output rule") && body.includes("Card reference fixture") &&
+      body.includes("First card"), "Missing selected worldbook, character field, or dynamic group reference");
     if (mockCount === 2) check(body.includes("Original expectation") && body.includes("失败"), "Missing failure feedback");
     const output = outputs[mockCount++];
     return new Response('data: ' + JSON.stringify({ choices: [{ delta: { content: JSON.stringify(output) } }] }) +
       '\n\ndata: [DONE]\n\n', { headers: { "content-type": "text/event-stream" } });
   };
   await click("AI 创作");
+  await click("世界书参考");
+  await value("当前会话的参考范围", "full", "select");
+  await click("关闭");
+  await click("正则创作参考");
+  for (const label of ["角色字段 · Fixture Card / description", "正则组 · First group"]) {
+    const found = await until(() => [...app.querySelectorAll<HTMLLabelElement>("label")].find((item) =>
+      visible(item) && item.textContent?.trim() === label), "reference " + label);
+    found.click();
+    await wait(35);
+  }
+  const referencesDialog = [...app.querySelectorAll("dialog")].find((item) => item.open);
+  referencesDialog?.querySelector<HTMLButtonElement>('[aria-label="关闭对话框"]')?.click();
   const chat = () => [...app.querySelectorAll("textarea")].find((item) => visible(item) && item.placeholder.includes("描述匹配"));
   const send = async (text: string) => {
     const entry = await until(chat, "AI prompt");

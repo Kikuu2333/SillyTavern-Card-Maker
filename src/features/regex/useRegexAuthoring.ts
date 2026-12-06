@@ -45,18 +45,19 @@ export function useRegexAuthoring(work: ReturnType<typeof useRegexWorkbench>, ca
   const target = { id: active?.id ?? "", scope, selection: selected };
   const items = useMemo(() => listRegexReferences(library, cards, work.templates), [cards, library, work.templates]);
   const manualIds = new Set(manual);
-  const includedScripts = new Set(items.filter(({ key, kind }) => kind === "script" && manualIds.has(key)).map(({ key }) => key));
-  const hasActiveReference = (referenceMode === "manual" || referenceMode === "custom") && active && includedScripts.has(JSON.stringify(["script", active.id]));
-
   function referenceContext() {
-    const chosen = referenceMode === "off" ? [] : items.filter(({ key, kind }) =>
-      referenceMode === "full" ? kind !== "field" : manualIds.has(key));
+    const checked = items.filter(({ key, kind }) => referenceMode === "full" ? kind !== "field" :
+      referenceMode !== "off" && manualIds.has(key));
+    const groupMembers = new Set(checked.flatMap(({ members }) => members ?? []));
+    const checkedIds = new Set(checked.map(({ key }) => key));
+    const chosen = [...checked, ...items.filter(({ key }) => !checkedIds.has(key) && groupMembers.has(key))];
     const wholeCards = new Set(chosen.filter(({ kind }) => kind === "card").map(({ key }) => JSON.parse(key)[1]));
-    const refs = chosen.filter(({ key, kind }) => kind !== "field" || !wholeCards.has(JSON.parse(key)[1]))
-      .filter(({ key, kind }) => !(kind === "script" && active && key === JSON.stringify(["script", active.id]) && (includeReplacement || hasActiveReference || referenceMode === "full" && scope !== "selection")));
+    const activeKey = JSON.stringify(["script", active?.id]);
+    const includeTarget = includeReplacement || referenceMode !== "custom" && chosen.some(({ key }) => key === activeKey);
+    const refs = chosen.filter(({ key, kind }) =>
+      (kind !== "field" || !wholeCards.has(JSON.parse(key)[1])) && !(key === activeKey && includeTarget));
     return [
-      ...targetContext(library, target, active, includeReplacement || !!hasActiveReference ||
-        referenceMode === "full" && scope !== "selection"),
+      ...targetContext(library, target, active, includeTarget),
       ...refs.map(({ label, content }) => {
         const data = JSON.stringify(content());
         const body = referenceMode === "custom" && data.length > referenceLimit ? data.slice(0, referenceLimit) + "\n（自定义长度节选）" : data;

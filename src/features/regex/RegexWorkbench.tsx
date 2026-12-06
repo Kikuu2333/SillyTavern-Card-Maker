@@ -189,7 +189,7 @@ export function RegexWorkbench({ work, library, cards, visible, active, refer }:
         </div>
         <RegexTextEditor label="测试原文" value={state.input} rows={5} onChange={(input) => update({ input }, false)} />
         {state.mode === "single" && <div className="grid gap-2 sm:grid-cols-2">
-          <label className="text-xs">测试正则<select className="input" value={script?.id ?? ""} onChange={(event) => update({ scriptId: event.target.value })}>
+          <label className="text-xs">测试正则<select className="input" aria-label="测试正则" value={script?.id ?? ""} onChange={(event) => update({ scriptId: event.target.value })}>
             <option value="">选择一条正则</option>
             {library.entries.map(({ id, script: item }) => <option key={id} value={id}>{item.scriptName || "未命名"} · {id.slice(0, 8)}</option>)}
           </select></label>

@@ -1,6 +1,7 @@
 import { useState } from "react";
 import type { RegexTestOptions, RegexTextTemplate, RegexWorkbenchState } from "../../types/regex";
 import { exportTextFile, importTextFile } from "../../utils/fileio";
+import { WorldBookDialog } from "../worldbook/WorldBookDialog";
 import { newTemplate, readTemplateBackup, templateBackup } from "./workbenchData";
 
 export function RegexTemplates({ templates, state, saveTemplates, load, draft, onClose }: {
@@ -36,11 +37,9 @@ export function RegexTemplates({ templates, state, saveTemplates, load, draft, o
   };
 
   return (
-    <div className="fixed inset-0 z-50 grid place-items-center bg-overlay p-4">
-      <section role="dialog" aria-modal="true" aria-label="公共原文模板库"
-        className="card max-h-[90vh] w-full max-w-3xl space-y-3 overflow-auto bg-panel p-4 shadow-xl">
-        <header className="flex flex-wrap items-center gap-2">
-          <h2 className="mr-auto text-sm font-semibold">公共原文模板库</h2>
+    <WorldBookDialog title="公共原文模板库" close={onClose} wide>
+      <section className="space-y-3">
+        <div className="flex flex-wrap items-center gap-2">
           <button className="btn" onClick={() => setEditing(newTemplate(""))}>新建模板</button>
           <button className="btn" onClick={() => fileAction(async () => {
             const selected = await importTextFile(["json"]);
@@ -54,8 +53,7 @@ export function RegexTemplates({ templates, state, saveTemplates, load, draft, o
           <button className="btn" onClick={() => fileAction(() => exportTextFile(
             "regex-templates.stcm.json", templateBackup(templates, state), ["json"], true,
           ))}>导出工作台备份</button>
-          <button className="btn" onClick={onClose}>关闭模板库</button>
-        </header>
+        </div>
         <input className="input" aria-label="搜索原文模板" placeholder="搜索名称、分类或原文" value={query}
           onChange={(event) => setQuery(event.target.value)} />
         {error && <p role="alert" className="text-sm text-danger">{error}</p>}
@@ -89,6 +87,6 @@ export function RegexTemplates({ templates, state, saveTemplates, load, draft, o
           <button className="btn btn-primary" disabled={!editing.name.trim()} onClick={store}>保存模板</button>
         </div>}
       </section>
-    </div>
+    </WorldBookDialog>
   );
 }
