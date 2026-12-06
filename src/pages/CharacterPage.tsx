@@ -1,3 +1,8 @@
+import { CardRegexAssociations } from "../features/regex/CardRegexAssociations";
+import { cardRegexAssociations, getEmbeddedRegex, packageCharacterRegex, prepareEditableCharacterRegex } from "../features/regex/characterRegex";
+import { useRegexLibrary } from "../features/regex/regexContext";
+import { isRegexScript } from "../sillytavern/regex";
+import type { RegexResource } from "../types/regex";
 import { useState, type ReactNode } from "react";
 import { useCharacterCtx } from "../features/character/characterContext";
 import { useWorkspace } from "../storage/workspaceContext";
@@ -13,6 +18,7 @@ import { CharacterBatchExport } from "../features/character/CharacterBatchExport
 import { findEditableCharacterBook, linkedBookIds, prepareEditableCharacterBook, replaceCharacterBookLink } from "../features/character/embeddedWorldBook";
 import { WorldBookDialog } from "../features/worldbook/WorldBookDialog";
 import { getEmbeddedBook } from "../sillytavern/characterBook";
+import { worldBookToJsonText } from "../sillytavern/worldbook";
 import { isCharacterCardEmpty, type CharacterCard } from "../types/character";
 
 interface CardImport {
@@ -28,7 +34,10 @@ const STATUS_LABEL = {
   modified: "已修改",
 } as const;
 
-export default function CharacterPage({ onEditWorldBook }: { onEditWorldBook(id: string): void }) {
+export default function CharacterPage({ onEditWorldBook, onEditRegex }: {
+  onEditWorldBook(id: string): void;
+  onEditRegex(id: string): void;
+}) {
   const {
     cards,
     activeCard,
@@ -44,10 +53,12 @@ export default function CharacterPage({ onEditWorldBook }: { onEditWorldBook(id:
   } = useCharacterCtx();
   const { ready, links, pushSnapshot, saveLinks, removeLinksFor } = useWorkspace();
   const { books, appendBook } = useWorldBookCtx();
-  const [preview, setPreview] = useState<"card" | "original">();
+  const { library, ready: regexReady, updateLibrary } = useRegexLibrary();
+  const [preview, setPreview] = useState<{ kind: "card" | "original" } | { kind: "worldbook"; id: string }>();
   const [batchOpen, setBatchOpen] = useState(false);
   const [pendingImport, setPendingImport] = useState<CardImport>();
   const [extractOnImport, setExtractOnImport] = useState(true);
+  const [extractRegexOnImport, setExtractRegexOnImport] = useState(true);
   const [exportOpen, setExportOpen] = useState(false);
   const [importing, setImporting] = useState(false);
   const [notice, setNotice] = useState("");
@@ -55,13 +66,16 @@ export default function CharacterPage({ onEditWorldBook }: { onEditWorldBook(id:
   const [error, setError] = useState("");
 
   if (!cards) return null;
-  const canImport = ready && books !== null && !importing;
+  const canImport = ready && regexReady && books !== null && !importing;
   const workingBooks = books ?? [];
   const cardLabel = (card: CharacterCard, i: number) => card.name.trim() || `未命名角色 ${i + 1}`;
   const original = getEmbeddedBook(activeCard?.extra.character_book);
   const editable = activeCard ? findEditableCharacterBook(activeCard, workingBooks) : undefined;
   const linked = activeCard ? linkedBookIds(links, activeCard.id) : new Set<string>();
+  const associatedBooks = workingBooks.filter(({ id }) => linked.has(id) || id === editable?.id);
+  const previewBook = preview?.kind === "worldbook" ? associatedBooks.find(({ id }) => id === preview.id) : undefined;
   const pendingBook = getEmbeddedBook(pendingImport?.card.extra.character_book);
+  const pendingRegex = getEmbeddedRegex(pendingImport?.card);
   const importTarget = cards.find(({ id }) => id === pendingImport?.targetId);
 
   async function chooseImport() {
@@ -88,6 +102,7 @@ export default function CharacterPage({ onEditWorldBook }: { onEditWorldBook(id:
         card = parseCharacterCard(await file.text());
       }
       setExtractOnImport(true);
+      setExtractRegexOnImport(true);
       setPendingImport({ card, png, notices, targetId: activeCard?.id });
     } catch (err) {
       setError("导入失败：" + (err instanceof Error ? err.message : String(err)));
@@ -96,17 +111,32 @@ export default function CharacterPage({ onEditWorldBook }: { onEditWorldBook(id:
     }
   }
 
-  const saveWithSource = (card: CharacterCard, extract: boolean, previousBookId?: string) => {
-    const next = extract ? prepareEditableCharacterBook(card, workingBooks) : { card };
-    const nextCards = saveCard(next.card);
+  const saveWithSource = (
+    card: CharacterCard, extractBook: boolean, previousBookId?: string, extractRegex = false, copies: RegexResource[] = [],
+  ) => {
+    const next = extractBook ? prepareEditableCharacterBook(card, workingBooks) : { card };
+    let savedCard = next.card;
+    let regexCount = 0;
+    const nextRegexLibrary = updateLibrary((current) => {
+      const updated = copies.length ? { ...current, entries: [...current.entries, ...copies] } : current;
+      if (!extractRegex) return updated;
+      const extracted = prepareEditableCharacterRegex(savedCard, updated);
+      savedCard = extracted.card;
+      regexCount = extracted.count;
+      return extracted.library;
+    }, "together");
+    const nextCards = saveCard(savedCard);
     if (next.book) appendBook(next.book, false);
-    const nextLinks = replaceCharacterBookLink(links, card.id, previousBookId, next.card.embeddedWorldBookId);
-    // 原卡、可编辑书和联动使用同一份工作区更新。自动保存继续负责后续编辑。
+    const nextLinks = extractBook || previousBookId
+      ? replaceCharacterBookLink(links, card.id, previousBookId, savedCard.embeddedWorldBookId)
+      : links;
+    // Persist the card, extracted resources and worldbook links in the same workspace update.
     void saveLinks(nextLinks, {
       characters: nextCards, activeCharacterId: card.id,
       ...(next.book && { worldbooks: [...workingBooks, next.book], worldbook: undefined }),
+      ...((copies.length || regexCount) && { regexLibrary: nextRegexLibrary }),
     }, (err) => setError("工作区写入失败：" + String(err)));
-    return next.book;
+    return { book: next.book, regexCount };
   };
 
   const confirmImport = async () => {
@@ -122,9 +152,11 @@ export default function CharacterPage({ onEditWorldBook }: { onEditWorldBook(id:
           notices.push("封面保存失败，重新导出时可另选封面。");
         }
       }
-      const source = saveWithSource(card, extractOnImport, importTarget?.embeddedWorldBookId);
-      if (source) notices.push("已提取并关联世界书「" + source.name + "」。");
+      const source = saveWithSource(card, extractOnImport, importTarget?.embeddedWorldBookId, extractRegexOnImport);
+      if (source.book) notices.push("已提取并关联世界书「" + source.book.name + "」。");
       else if (pendingBook) notices.push("已保留原内嵌世界书，可在角色卡页面提取。");
+      if (source.regexCount) notices.push("已提取并关联 " + source.regexCount + " 条正则。");
+      else if (pendingRegex.length) notices.push("已保留原内嵌正则。");
       setNotice(notices.join(" "));
       setPendingImport(undefined);
     } catch (err) {
@@ -140,12 +172,17 @@ export default function CharacterPage({ onEditWorldBook }: { onEditWorldBook(id:
     }}>
       <div className="space-y-3 text-sm">
         {importTarget && (!isCharacterCardEmpty(importTarget) || importTarget.coverId || Object.keys(importTarget.extra).length > 0) &&
-          <p>将替换角色卡「{importTarget.name || "未命名"}」的内容。工作区已有世界书会继续保留。</p>}
+          <p>将替换角色卡「{importTarget.name || "未命名"}」的内容。工作区已有世界书和正则资源会继续保留。</p>}
         {pendingBook && <label className="flex cursor-pointer items-start gap-2">
           <input type="checkbox" className="mt-1" checked={extractOnImport} disabled={importing}
             onChange={(event) => setExtractOnImport(event.target.checked)} />
           <span>提取并关联「{typeof pendingBook.name === "string" && pendingBook.name || "未命名世界书"}」
             （{pendingBook.entries.length} 条）为可编辑世界书。取消勾选时仅保留原内嵌数据。</span>
+        </label>}
+        {pendingRegex.some(isRegexScript) && <label className="flex cursor-pointer items-start gap-2">
+          <input type="checkbox" className="mt-1" checked={extractRegexOnImport} disabled={importing}
+            onChange={(event) => setExtractRegexOnImport(event.target.checked)} />
+          <span>提取并关联 {pendingRegex.filter(isRegexScript).length} 条内嵌正则。取消勾选时仅保留原内嵌数据。</span>
         </label>}
         {error && <p role="alert" className="text-danger">{error}</p>}
         <div className="flex justify-end gap-2">
@@ -169,7 +206,8 @@ export default function CharacterPage({ onEditWorldBook }: { onEditWorldBook(id:
       </div>
     );
   }
-  const hasContent = !isCharacterCardEmpty(activeCard) || Boolean(original);
+  const hasContent = !isCharacterCardEmpty(activeCard) || Boolean(original) || getEmbeddedRegex(activeCard).length > 0 ||
+    Boolean(cardRegexAssociations(activeCard)?.length) || linked.size > 0;
 
   const handleRemove = () => {
     const idx = cards.findIndex((c) => c.id === activeId);
@@ -239,13 +277,13 @@ export default function CharacterPage({ onEditWorldBook }: { onEditWorldBook(id:
         <button className="btn" disabled={!canImport} onClick={() => void chooseImport()}>
           导入 JSON / PNG
         </button>
-        <button className="btn" onClick={() => setPreview("card")}>
+        <button className="btn" disabled={!regexReady} onClick={() => setPreview({ kind: "card" })}>
           查看JSON
         </button>
-        <button className="btn btn-primary" disabled={books === null} onClick={() => setExportOpen(true)}>
+        <button className="btn btn-primary" disabled={books === null || !regexReady} onClick={() => setExportOpen(true)}>
           导出角色卡
         </button>
-        <button className="btn" disabled={!ready || books === null} onClick={() => setBatchOpen(true)}>批量导出</button>
+        <button className="btn" disabled={!ready || !regexReady || books === null} onClick={() => setBatchOpen(true)}>批量导出</button>
         <button className="btn text-danger" onClick={handleRemove} title="删除当前卡">
           删除
         </button>
@@ -260,28 +298,59 @@ export default function CharacterPage({ onEditWorldBook }: { onEditWorldBook(id:
 
       <div className="min-h-0 flex-1 overflow-y-auto p-4">
         <div className="mx-auto max-w-3xl space-y-5 pb-8 xl:max-w-4xl 2xl:max-w-5xl">
-          {original && (
-            <section className="card space-y-2 p-3">
-              <h2 className="text-sm font-semibold">内嵌世界书 · {typeof original.name === "string" && original.name || "未命名世界书"}</h2>
-              <p className="text-xs text-muted">
-                原内嵌书 {original.entries.length} 条
-                {editable ? " · 已关联「" + (editable.name || "未命名世界书") + "」" + editable.entries.length + " 条 · 默认导出编辑版" :
-                  card.embeddedWorldBookId ? " · 关联编辑版已失效，默认导出原内嵌书" : " · 尚未提取"}
-              </p>
-              <div className="flex flex-wrap gap-2">
-                <button className="btn" onClick={() => setPreview("original")}>查看原内嵌书</button>
-                {editable ? <>
-                  <button className="btn" onClick={() => onEditWorldBook(editable.id)}>编辑关联世界书</button>
-                  {!linked.has(editable.id) && <button className="btn" onClick={() =>
-                    void saveLinks(replaceCharacterBookLink(links, card.id, undefined, editable.id))
-                  }>恢复 AI 联动</button>}
-                </> : <button className="btn" disabled={!ready || books === null} onClick={() => {
-                  const source = saveWithSource(card, true, card.embeddedWorldBookId);
-                  if (source) setNotice("已提取并关联世界书「" + source.name + "」。");
-                }}>提取并关联</button>}
+          <section className="card space-y-3 p-3" aria-label="关联世界书">
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <h2 className="text-sm font-semibold">关联世界书</h2>
+              <button className="btn" disabled={!ready || books === null} onClick={() => setLinkOpen(true)}>管理 AI 联动</button>
+            </div>
+            <p className="text-xs text-muted">AI 联动用于创作参考。普通关联书可在「导出角色卡」中选择封装。</p>
+            {associatedBooks.length ? (
+              <ul className="divide-y divide-border">
+                {associatedBooks.map((book) => (
+                  <li key={book.id} className="flex flex-wrap items-center gap-2 py-1 text-xs">
+                    <span className="min-w-0 flex-1 break-words">
+                      {book.name.trim() || "未命名世界书"} · {book.entries.length} 条
+                      {linked.has(book.id) && " · AI 联动"}
+                      {book.id === editable?.id && " · 内嵌书编辑版 · 默认封装"}
+                    </span>
+                    <button className="btn" onClick={() => setPreview({ kind: "worldbook", id: book.id })}>查看 JSON</button>
+                    <button className="btn" onClick={() => onEditWorldBook(book.id)}>前往编辑</button>
+                    {book.id === editable?.id && !linked.has(book.id) && (
+                      <button className="btn" disabled={!ready} onClick={() =>
+                        void saveLinks(replaceCharacterBookLink(links, card.id, undefined, book.id))
+                      }>恢复 AI 联动</button>
+                    )}
+                  </li>
+                ))}
+              </ul>
+            ) : <p className="text-xs text-muted">{books === null ? "正在读取世界书…" : "暂无可查看的关联世界书。"}</p>}
+            {original && (
+              <div className="space-y-2 border-t border-border pt-3">
+                <h3 className="text-xs font-semibold">
+                  原内嵌世界书 · {(typeof original.name === "string" && original.name) || "未命名世界书"} · {original.entries.length} 条
+                </h3>
+                <div className="flex flex-wrap gap-2">
+                  <button className="btn" onClick={() => setPreview({ kind: "original" })}>查看原内嵌书</button>
+                  {!editable && <button className="btn" disabled={!ready || books === null} onClick={() => {
+                    const source = saveWithSource(card, true, card.embeddedWorldBookId);
+                    if (source.book) setNotice("已提取并关联世界书「" + source.book.name + "」。");
+                  }}>提取并关联</button>}
+                </div>
+                {!editable && card.embeddedWorldBookId && books !== null &&
+                  <p className="text-xs text-muted">编辑版已失效，默认封装原内嵌书。</p>}
               </div>
-            </section>
-          )}
+            )}
+          </section>
+          <CardRegexAssociations key={card.id} card={card} library={library} ready={regexReady}
+            edit={onEditRegex}
+            extract={() => {
+              const { regexCount } = saveWithSource(card, false, undefined, true);
+              if (regexCount) setNotice("已提取并关联 " + regexCount + " 条正则。");
+            }}
+            save={(regexAssociations, copies) => {
+              saveWithSource({ ...card, regexAssociations, regexIds: undefined }, false, undefined, false, copies);
+              setNotice("已保存角色卡正则关联。");
+            }} />
           <Field label="角色名称 name" hint="单行" aiField="name">
             <input
               className="input"
@@ -464,18 +533,21 @@ export default function CharacterPage({ onEditWorldBook }: { onEditWorldBook(id:
       </div>
 
       {importDialog}
-      {preview && (
-        <JsonPreview title={preview === "original" ? "原内嵌世界书 JSON" : "角色卡 JSON"}
-          json={preview === "original" ? JSON.stringify(card.extra.character_book, null, 2) :
-            prepareCharacterExport(card, [], editable ? "edited" : "keep", { container: "json", version: "v2" }, editable).json}
+      {preview && preview.kind !== "worldbook" && (
+        <JsonPreview title={preview.kind === "original" ? "原内嵌世界书 JSON" : "角色卡 JSON"}
+          json={preview.kind === "original" ? JSON.stringify(card.extra.character_book, null, 2) :
+            prepareCharacterExport(card, [], editable ? "edited" : "keep", { container: "json", version: "v2" }, editable,
+              packageCharacterRegex(card, library)).json}
           onClose={() => setPreview(undefined)}
         />
       )}
+      {previewBook && <JsonPreview title={(previewBook.name.trim() || "未命名世界书") + " · 世界书 JSON"}
+        json={worldBookToJsonText(previewBook)} onClose={() => setPreview(undefined)} />}
       {exportOpen && (
         <CharacterExportDialog key={card.id} card={card} books={workingBooks}
-          linkedIds={linked} onClose={() => setExportOpen(false)} />
+          linkedIds={linked} regexLibrary={library} onClose={() => setExportOpen(false)} />
       )}
-      {batchOpen && <CharacterBatchExport cards={cards} books={workingBooks} links={links} activeId={card.id}
+      {batchOpen && <CharacterBatchExport cards={cards} books={workingBooks} links={links} activeId={card.id} regexLibrary={library}
         onClose={() => setBatchOpen(false)} />}
       {linkOpen && (
         <LinkPanel
@@ -585,8 +657,12 @@ function JsonPreview({ json, title, onClose }: { json: string; title: string; on
       onClick={onClose}
     >
       <div
+        role="dialog"
+        aria-modal="true"
+        aria-label={title}
         className="card flex h-[80vh] w-full max-w-3xl flex-col overflow-hidden"
         onClick={(e) => e.stopPropagation()}
+        onKeyDown={(e) => { if (e.key === "Escape") onClose(); }}
       >
         <div className="flex h-11 shrink-0 items-center gap-2 border-b border-border px-4">
           <span className="text-sm font-semibold">{title}</span>
@@ -602,7 +678,7 @@ function JsonPreview({ json, title, onClose }: { json: string; title: string; on
           >
             {copied ? "已复制 ✓" : "复制"}
           </button>
-          <button className="btn" onClick={onClose}>
+          <button className="btn" onClick={onClose} autoFocus>
             关闭
           </button>
         </div>

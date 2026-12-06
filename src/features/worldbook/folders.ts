@@ -1,4 +1,16 @@
-import type { FolderId, WorldBook, WorldBookEntry, WorldBookFolder } from "../../types/worldbook";
+import { asRecord } from "../../utils/json";
+import type { FolderId, WorldBookFolder } from "../../types/worldbook";
+
+export interface FolderEntry {
+  id: string;
+  folderId: FolderId;
+  displayOrder?: number;
+}
+
+interface FolderCollection {
+  folders: WorldBookFolder[];
+  entries: FolderEntry[];
+}
 
 function groupsByFolder<T>(items: T[], folderOf: (item: T) => FolderId) {
   const groups = new Map<FolderId, T[]>();
@@ -11,7 +23,7 @@ function groupsByFolder<T>(items: T[], folderOf: (item: T) => FolderId) {
   return groups;
 }
 
-export function indexWorldBook(book: WorldBook) {
+export function indexWorldBook<Entry extends FolderEntry>(book: { folders: WorldBookFolder[]; entries: Entry[] }) {
   const foldersById = new Map(book.folders.map((folder) => [folder.id, folder]));
   const entriesById = new Map(book.entries.map((entry) => [entry.id, entry]));
   const children = groupsByFolder(book.folders, (folder) => folder.parentId);
@@ -41,7 +53,7 @@ export function indexWorldBook(book: WorldBook) {
     return path.reverse();
   }
 
-  function entriesInFolder(folderId: FolderId, recursive = false): WorldBookEntry[] {
+  function entriesInFolder(folderId: FolderId, recursive = false): Entry[] {
     if (!recursive) return direct.get(folderId) ?? [];
     return resolveSelection([folderId], []);
   }
@@ -89,35 +101,40 @@ export function indexWorldBook(book: WorldBook) {
   };
 }
 
-export function addFolder(book: WorldBook, folder: WorldBookFolder): WorldBook {
+export function addFolder<Book extends FolderCollection>(book: Book, folder: WorldBookFolder): Book {
   const name = folder.name.trim();
   if (!name || book.folders.some((f) => f.id === folder.id)) return book;
   if (folder.parentId !== null && !book.folders.some((f) => f.id === folder.parentId)) return book;
   return { ...book, folders: [...book.folders, { ...folder, name }] };
 }
 
-export function renameFolder(book: WorldBook, id: string, name: string): WorldBook {
+export function renameFolder<Book extends FolderCollection>(book: Book, id: string, name: string): Book {
   const trimmed = name.trim();
   if (!trimmed || !book.folders.some((f) => f.id === id && f.name !== trimmed)) return book;
   return { ...book, folders: book.folders.map((f) => f.id === id ? { ...f, name: trimmed } : f) };
 }
 
-export function moveFolder(book: WorldBook, id: string, parentId: FolderId): WorldBook {
+export function moveFolder<Book extends FolderCollection>(
+  book: Book, id: string, parentId: FolderId, beforeId?: string | null,
+): Book {
   const folder = book.folders.find((f) => f.id === id);
-  if (!folder || folder.parentId === parentId) return book;
+  if (!folder || (beforeId === undefined && folder.parentId === parentId) || beforeId === id) return book;
   const byId = new Map(book.folders.map((f) => [f.id, f]));
   for (let ancestor = parentId; ancestor !== null;) {
     const parent = byId.get(ancestor);
     if (!parent || ancestor === id) return book;
     ancestor = parent.parentId;
   }
-  return {
-    ...book,
-    folders: [...book.folders.filter((f) => f.id !== id), { ...folder, parentId }],
-  };
+  const folders = book.folders.filter((f) => f.id !== id);
+  const position = typeof beforeId === "string"
+    ? folders.findIndex((f) => f.id === beforeId && f.parentId === parentId)
+    : folders.length;
+  if (position < 0) return book;
+  folders.splice(position, 0, { ...folder, parentId });
+  return { ...book, folders };
 }
 
-export function reorderFolder(book: WorldBook, id: string, delta: -1 | 1): WorldBook {
+export function reorderFolder<Book extends FolderCollection>(book: Book, id: string, delta: -1 | 1): Book {
   const index = book.folders.findIndex((f) => f.id === id);
   const folder = book.folders[index];
   if (!folder) return book;
@@ -132,7 +149,7 @@ export function reorderFolder(book: WorldBook, id: string, delta: -1 | 1): World
 
 export type EntryReorder = "up" | "down" | "top" | "bottom";
 
-export function reorderEntry(book: WorldBook, id: string, direction: EntryReorder): WorldBook {
+export function reorderEntry<Book extends FolderCollection>(book: Book, id: string, direction: EntryReorder): Book {
   const index = indexWorldBook(book);
   const entry = index.entriesById.get(id);
   if (!entry) return book;
@@ -147,7 +164,7 @@ export function reorderEntry(book: WorldBook, id: string, direction: EntryReorde
   return applyDisplayOrder(book, entry.folderId, ordered);
 }
 
-function applyDisplayOrder(book: WorldBook, folderId: FolderId, display: WorldBookEntry[]): WorldBook {
+function applyDisplayOrder<Book extends FolderCollection>(book: Book, folderId: FolderId, display: FolderEntry[]): Book {
   const ordering = new Map(display.map((entry, order) => [entry.id, order]));
   return {
     ...book,
@@ -160,12 +177,12 @@ function applyDisplayOrder(book: WorldBook, folderId: FolderId, display: WorldBo
   };
 }
 
-export function moveEntries(
-  book: WorldBook,
+export function moveEntries<Book extends FolderCollection>(
+  book: Book,
   ids: ReadonlySet<string>,
   folderId: FolderId,
   beforeId?: string | null,
-): WorldBook {
+): Book {
   const index = indexWorldBook(book);
   if (folderId !== null && !index.foldersById.has(folderId)) return book;
   const current = index.displayEntries(folderId);
@@ -174,7 +191,7 @@ export function moveEntries(
 
   const moved = [...ids]
     .map((id) => index.entriesById.get(id))
-    .filter((entry): entry is WorldBookEntry =>
+    .filter((entry): entry is FolderEntry =>
       entry !== undefined && (beforeId !== undefined || entry.folderId !== folderId));
   if (moved.length === 0) return book;
   const movedIds = new Set(moved.map((entry) => entry.id));
@@ -185,7 +202,7 @@ export function moveEntries(
   return applyDisplayOrder(book, folderId, display);
 }
 
-export function deleteFolder(book: WorldBook, id: string, mode: "keep" | "recursive"): WorldBook {
+export function deleteFolder<Book extends FolderCollection>(book: Book, id: string, mode: "keep" | "recursive"): Book {
   const index = indexWorldBook(book);
   const folder = index.foldersById.get(id);
   if (!folder) return book;
@@ -207,4 +224,36 @@ export function deleteFolder(book: WorldBook, id: string, mode: "keep" | "recurs
     folders: book.folders.filter((f) => !removed.has(f.id)),
     entries: book.entries.filter((e) => e.folderId === null || !removed.has(e.folderId)),
   };
+}
+
+export function normalizeFolders(input: unknown): WorldBookFolder[] {
+  if (!Array.isArray(input)) return [];
+  const folders = new Map<string, WorldBookFolder>();
+  for (const value of input) {
+    const { id, name, parentId } = asRecord(value);
+    if (typeof id !== "string" || !id || folders.has(id)) continue;
+    folders.set(id, {
+      id,
+      parentId: typeof parentId === "string" && parentId ? parentId : null,
+      name: typeof name === "string" && name.trim() ? name : "未命名文件夹",
+    });
+  }
+
+  // 每条父边只需访问一次。遇到断链或循环时提升一个文件夹，保留其条目与子树。
+  const checked = new Set<string>();
+  for (const start of folders.values()) {
+    const path = new Set<string>();
+    let current = start;
+    while (!checked.has(current.id)) {
+      path.add(current.id);
+      const parent = current.parentId === null ? undefined : folders.get(current.parentId);
+      if (!parent || path.has(parent.id)) {
+        current.parentId = null;
+        break;
+      }
+      current = parent;
+    }
+    for (const id of path) checked.add(id);
+  }
+  return [...folders.values()];
 }

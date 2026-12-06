@@ -2,6 +2,7 @@ export type PageId =
   | "character"
   | "worldbook"
   | "preset"
+  | "regex"
   | "archive"
   | "settings";
 
@@ -27,6 +28,7 @@ export const PAGES: PageMeta[] = [
     title: "预设",
     chatPlaceholder: "描述你想要的预设，例如：我想做一个适合长篇角色扮演的预设，回复主动一些，文学性较高……",
   },
+  { id: "regex", title: "正则", chatPlaceholder: "" },
   {
     id: "archive",
     title: "存档",

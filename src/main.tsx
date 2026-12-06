@@ -5,6 +5,7 @@ import { WorkspaceProvider } from "./storage/workspaceContext";
 import { CharacterProvider } from "./features/character/characterContext";
 import { WorldBookProvider } from "./features/worldbook/worldbookContext";
 import { PresetProvider } from "./features/preset/presetContext";
+import { RegexProvider } from "./features/regex/regexContext";
 import "./styles/global.css";
 
 ReactDOM.createRoot(document.getElementById("root") as HTMLElement).render(
@@ -13,7 +14,7 @@ ReactDOM.createRoot(document.getElementById("root") as HTMLElement).render(
       <CharacterProvider>
         <WorldBookProvider>
           <PresetProvider>
-            <App />
+            <RegexProvider><App /></RegexProvider>
           </PresetProvider>
         </WorldBookProvider>
       </CharacterProvider>

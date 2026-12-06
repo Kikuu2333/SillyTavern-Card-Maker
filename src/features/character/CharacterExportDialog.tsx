@@ -1,25 +1,30 @@
+import type { RegexLibrary } from "../../types/regex";
+import { defaultRegexPackaging, packageCharacterRegex } from "../regex/characterRegex";
+import { RegexPackagingOptions } from "../regex/RegexPackagingOptions";
 import { useEffect, useMemo, useState } from "react";
 import type { CharacterCard } from "../../types/character";
 import type { WorldBook } from "../../types/worldbook";
 import { asRecord } from "../../utils/json";
 import { exportBinaryFile, exportTextFile, pickLocalFile } from "../../utils/fileio";
 import { convertCoverToPng, coverImageType, drawTextCover, isAnimatedWebp } from "../../utils/pngcard";
-import { prepareCharacterExport, renderCharacterPng, type CharacterExportFormat } from "../../sillytavern/characterExport";
+import { prepareCharacterExport, renderCharacterPng, summarizeCharacterExport, type CharacterExportFormat } from "../../sillytavern/characterExport";
 import { loadImportedCover } from "./coverStorage";
 import { BookPackagingOptions } from "./BookPackagingOptions";
 import { defaultBookPackaging, findEditableCharacterBook } from "./embeddedWorldBook";
 
 type Cover = { png: Uint8Array; name: string; original: boolean; animatedWebp?: boolean };
 
-export function CharacterExportDialog({ card, books, linkedIds, onClose }: {
+export function CharacterExportDialog({ card, books, linkedIds, regexLibrary, onClose }: {
   card: CharacterCard;
   books: WorldBook[];
   linkedIds: ReadonlySet<string>;
+  regexLibrary: RegexLibrary;
   onClose: () => void;
 }) {
   const [format, setFormat] = useState<CharacterExportFormat>({ container: "json", version: "v2" });
   const editable = findEditableCharacterBook(card, books);
   const [packaging, setPackaging] = useState(() => defaultBookPackaging(card, books));
+  const [regexPackaging, setRegexPackaging] = useState(() => defaultRegexPackaging(card));
   const [coverMode, setCoverMode] = useState<"original" | "custom" | "auto">(card.coverId ? "original" : "auto");
   const [original, setOriginal] = useState<Cover>();
   const [originalError, setOriginalError] = useState("");
@@ -32,7 +37,7 @@ export function CharacterExportDialog({ card, books, linkedIds, onClose }: {
   const prepared = useMemo(() => {
     const selected = books.filter((book) => packaging.ids.has(book.id));
     if (packaging.mode === "replace" && !selected.length) return undefined;
-    return prepareCharacterExport(card, selected, packaging.mode, format, editable);
+    return summarizeCharacterExport(card, selected, packaging.mode, format, editable);
   }, [card, books, packaging, format, editable]);
 
   useEffect(() => {
@@ -91,9 +96,11 @@ export function CharacterExportDialog({ card, books, linkedIds, onClose }: {
     setError("");
     try {
       const name = (card.name.trim() || "character").replace(/[<>:"/\\|?*\u0000-\u001f]/g, "_");
+      const exportData = prepareCharacterExport(card, books.filter(({ id }) => packaging.ids.has(id)), packaging.mode,
+        format, editable, packageCharacterRegex(card, regexLibrary, regexPackaging));
       const saved = format.container === "json"
-        ? await exportTextFile(name + ".json", prepared.json, ["json"], true)
-        : await exportBinaryFile(name + ".card.png", await renderCharacterPng(card.name, prepared.payloads, cover), true);
+        ? await exportTextFile(name + ".json", exportData.json, ["json"], true)
+        : await exportBinaryFile(name + ".card.png", await renderCharacterPng(card.name, exportData.payloads, cover), true);
       if (saved) onClose();
     } catch (err) {
       setError("导出失败，请检查保存位置并选择新文件名。 " + (err instanceof Error ? err.message : String(err)));
@@ -179,6 +186,7 @@ export function CharacterExportDialog({ card, books, linkedIds, onClose }: {
             原有 {prepared.originalCount} 条{prepared.editedCount !== undefined && " · 编辑版 " + prepared.editedCount + " 条"}
             {" · 另选 " + prepared.selectedCount + " 条 · 预计导出 " + prepared.entryCount + " 条"}
           </p>}
+          <RegexPackagingOptions card={card} library={regexLibrary} value={regexPackaging} onChange={setRegexPackaging} />
           <ul className="space-y-1 text-xs leading-5 text-muted">
             {prepared?.warnings.map((warning) => <li key={warning}>{warning}</li>)}
             {needsAssets && !(format.container === "png" && coverMode === "original") &&

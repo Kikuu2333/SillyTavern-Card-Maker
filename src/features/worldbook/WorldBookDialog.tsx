@@ -44,9 +44,10 @@ export function formatFolderPath(folders: WorldBookFolder[]) {
 }
 
 export function FolderActions({
-  action, index, close, setAction, create, rename, moveFolder, moveEntries, remove, reorder, reorderEntry, addEntry,
+  action, index, close, setAction, create, rename, moveFolder, moveEntries, remove, reorder, reorderEntry, addEntry, entryLabel = "条目",
 }: {
   action: FolderAction;
+  entryLabel?: string;
   index: ReturnType<typeof indexWorldBook>;
   close(): void;
   setAction(action: FolderAction): void;
@@ -90,7 +91,7 @@ export function FolderActions({
     const position = entry ? siblings.findIndex((sibling) => sibling.id === entry.id) : -1;
     return (
       <MoveDialog
-        title={entry ? "移动或排序条目" : `移动 ${ids.size} 个条目`}
+        title={entry ? "移动或排序" + entryLabel : `移动 ${ids.size} 个${entryLabel}`}
         index={index}
         current={sources.size === 1 ? [...sources][0] : undefined}
         close={close}
@@ -133,6 +134,7 @@ export function FolderActions({
         name={folder.name}
         path={formatFolderPath(index.folderPath(folder.parentId))}
         count={count}
+        entryLabel={entryLabel}
         close={close}
         submit={(mode) => { remove(folder.id, mode); close(); }}
       />
@@ -146,7 +148,7 @@ export function FolderActions({
       <p className="mb-3 break-words text-xs text-muted">{formatFolderPath(index.folderPath(folder.id))}</p>
       <div className="flex flex-wrap gap-2">
         <button className="btn" onClick={() => setAction({ kind: "create", parentId: folder.id })}>新建子文件夹</button>
-        <button className="btn" onClick={() => { addEntry(folder.id); close(); }}>添加条目</button>
+        <button className="btn" onClick={() => { addEntry(folder.id); close(); }}>添加{entryLabel}</button>
         <button className="btn" onClick={() => setAction({ kind: "rename", id: folder.id })}>重命名</button>
         <button className="btn" onClick={() => setAction({ kind: "moveFolder", id: folder.id })}>移动文件夹</button>
         <button className="btn" disabled={position === 0} onClick={() => reorder(folder.id, -1)}>上移</button>
@@ -219,10 +221,11 @@ function MoveDialog({ title, index, current, excluded, close, submit, sorting }:
   );
 }
 
-function DeleteDialog({ name, path, count, close, submit }: {
+function DeleteDialog({ name, path, count, close, submit, entryLabel }: {
   name: string;
   path: string;
   count: { folders: number; entries: number };
+  entryLabel: string;
   close(): void;
   submit(mode: "keep" | "recursive"): void;
 }) {
@@ -230,10 +233,10 @@ function DeleteDialog({ name, path, count, close, submit }: {
   const nonempty = count.folders > 0 || count.entries > 0;
   return (
     <WorldBookDialog title={`删除文件夹「${name}」`} close={close}>
-      <p className="text-sm">此文件夹包含 {count.folders} 个子文件夹、{count.entries} 个条目（含后代）。</p>
+      <p className="text-sm">此文件夹包含 {count.folders} 个子文件夹、{count.entries} 个{entryLabel}（含后代）。</p>
       {nonempty && (
         <>
-          <p className="mt-2 break-words text-sm text-muted">保留内容会将直属子文件夹和条目移至「{path}」，保留子文件夹内的结构。</p>
+          <p className="mt-2 break-words text-sm text-muted">保留内容会将直属子文件夹和{entryLabel}移至「{path}」，保留子文件夹内的结构。</p>
           <label className="mt-4 flex items-center gap-2 text-sm text-danger">
             <input type="checkbox" checked={confirmed} onChange={(event) => setConfirmed(event.target.checked)} />
             确认永久删除此文件夹及全部内容

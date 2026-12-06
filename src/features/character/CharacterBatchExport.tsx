@@ -1,3 +1,6 @@
+import type { RegexLibrary } from "../../types/regex";
+import { defaultRegexPackaging, packageCharacterRegex, type RegexPackagingSelection } from "../regex/characterRegex";
+import { RegexPackagingOptions } from "../regex/RegexPackagingOptions";
 import { useState } from "react";
 import { BatchExportDialog } from "../../components/BatchExportDialog";
 import { BatchItemPicker } from "../../components/BatchItemPicker";
@@ -10,11 +13,12 @@ import { BookPackagingOptions } from "./BookPackagingOptions";
 import { characterBatchFiles } from "./characterBatchFiles";
 import { defaultBookPackaging, findEditableCharacterBook, linkedBookIds, linkedBookPackaging, type BookPackagingSelection } from "./embeddedWorldBook";
 
-export function CharacterBatchExport({ cards, books, links, activeId, onClose }: {
+export function CharacterBatchExport({ cards, books, links, activeId, regexLibrary, onClose }: {
   cards: CharacterCard[];
   books: WorldBook[];
   links: Link[];
   activeId: string;
+  regexLibrary: RegexLibrary;
   onClose(): void;
 }) {
   const [selection, setSelection] = useState(() => new Set([activeId]));
@@ -23,12 +27,17 @@ export function CharacterBatchExport({ cards, books, links, activeId, onClose }:
   const [pngVersion, setPngVersion] = useState<CharacterCardVersion | "dual">("v2");
   const [adjusted, setAdjusted] = useState(() => new Map<string, BookPackagingSelection>());
 
+  const [regexAdjusted, setRegexAdjusted] = useState(() => new Map<string, RegexPackagingSelection>());
+
   const formats: CharacterExportFormat[] = [];
   if (containers !== "png") formats.push({ container: "json", version: jsonVersion });
   if (containers !== "json") formats.push({ container: "png", version: pngVersion });
   const chosen = cards.filter(({ id }) => selection.has(id)).map((card) => {
     const linked = linkedBookIds(links, card.id);
-    return { card, linked, packaging: adjusted.get(card.id) ?? defaultBookPackaging(card, books) };
+    return {
+      card, linked, packaging: adjusted.get(card.id) ?? defaultBookPackaging(card, books),
+      regex: regexAdjusted.get(card.id) ?? defaultRegexPackaging(card),
+    };
   });
   const hasV2Loss = formats.some(({ version }) => version !== "v3") &&
     chosen.some(({ card }) => characterV2LossFields(card).length > 0);
@@ -44,7 +53,8 @@ export function CharacterBatchExport({ cards, books, links, activeId, onClose }:
   return (
     <BatchExportDialog title="批量导出角色卡" count={chosen.length * formats.length} onClose={onClose}
       blocked={invalid}
-      makeFiles={() => chosen.flatMap(({ card, packaging }) => characterBatchFiles(card, books, packaging, formats))}>
+      makeFiles={() => chosen.flatMap(({ card, packaging, regex }) =>
+        characterBatchFiles(card, books, packaging, formats, packageCharacterRegex(card, regexLibrary, regex)))}>
       <BatchItemPicker items={items} selection={selection} onChange={setSelection} label="角色卡" />
       <div className="flex flex-wrap gap-3">
         <label className="min-w-36 flex-1">
@@ -73,30 +83,40 @@ export function CharacterBatchExport({ cards, books, links, activeId, onClose }:
       </div>
       {chosen.length > 0 && <section className="space-y-2">
         <div className="flex flex-wrap items-center justify-between gap-2">
-          <h3 className="text-sm font-semibold">逐卡确认封装世界书</h3>
-          <button className="btn" disabled={!anyLinked} onClick={() => setAdjusted((previous) => {
-            const next = new Map(previous);
-            for (const { card, linked } of chosen) next.set(card.id, linkedBookPackaging(card, books, linked));
-            return next;
-          })}>按联动选择世界书</button>
+          <h3 className="text-sm font-semibold">逐卡确认封装世界书及正则</h3>
+          <div className="flex flex-wrap gap-2">
+            <button className="btn" disabled={!anyLinked} onClick={() => setAdjusted((previous) => {
+              const next = new Map(previous);
+              for (const { card, linked } of chosen) next.set(card.id, linkedBookPackaging(card, books, linked));
+              return next;
+            })}>按联动选择世界书</button>
+            <button className="btn" disabled={!regexAdjusted.size}
+              onClick={() => setRegexAdjusted(new Map())}>按各卡关联选择正则</button>
+          </div>
         </div>
-        {chosen.map(({ card, linked, packaging }) => {
+        {chosen.map(({ card, linked, packaging, regex }) => {
           const editable = findEditableCharacterBook(card, books);
           const names = books.filter(({ id }) => packaging.ids.has(id) &&
             (packaging.mode === "replace" || id !== editable?.id)).map(({ name }) => name || "未命名世界书");
+          const regexCount = packageCharacterRegex(card, regexLibrary, regex).rows.length;
           const activeNames = packaging.mode === "keep" ? [] : names;
           return (
             <details key={card.id} className="rounded-md border border-border px-3 py-2">
               <summary className="cursor-pointer text-sm">
                 {labels.get(card.id)}
                 <span className="ml-2 text-xs text-muted">
-                  {packaging.mode === "edited" && editable && "关联编辑版 · "}{activeNames.length} 本另选书
+                  {packaging.mode === "edited" && editable && "关联编辑版 · "}{activeNames.length} 本另选书 · {regexCount} 条正则
                 </span>
               </summary>
               {activeNames.length > 0 && <p className="mt-2 text-xs text-muted">另选 {activeNames.join("、")}</p>}
               <div className="mt-2">
                 <BookPackagingOptions card={card} books={books} linkedIds={linked} value={packaging}
                   onChange={(value) => setAdjusted((previous) => new Map(previous).set(card.id, value))} />
+                <details className="mt-2">
+                  <summary className="cursor-pointer text-xs">调整本卡正则</summary>
+                  <RegexPackagingOptions card={card} library={regexLibrary} value={regex}
+                    onChange={(value) => setRegexAdjusted((previous) => new Map(previous).set(card.id, value))} />
+                </details>
               </div>
             </details>
           );

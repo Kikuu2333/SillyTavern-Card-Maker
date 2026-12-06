@@ -5,6 +5,7 @@ import {
 } from "../../types/character";
 import { loadWorkspace, updateWorkspace } from "../../storage/workspace";
 import { genId } from "../../utils/id";
+import { normalizeRegexAssociations } from "../regex/characterRegex";
 
 export type CharacterStatus = "designing" | "modified";
 
@@ -18,6 +19,11 @@ function normalize(input: unknown): CharacterCard {
     ...obj,
     id: typeof obj.id === "string" && obj.id ? obj.id : genId(),
     embeddedWorldBookId: typeof obj.embeddedWorldBookId === "string" ? obj.embeddedWorldBookId : undefined,
+    embeddedRegexSourceCardId: typeof obj.embeddedRegexSourceCardId === "string" ? obj.embeddedRegexSourceCardId : undefined,
+    regexAssociations: normalizeRegexAssociations(obj.regexAssociations, obj.regexIds),
+    regexIds: undefined,
+    embeddedRegexIds: Array.isArray(obj.embeddedRegexIds)
+      ? obj.embeddedRegexIds.map((id) => typeof id === "string" && id ? id : null) : undefined,
     tags: Array.isArray(obj.tags) ? (obj.tags as unknown[]).map(String) : [],
     alternate_greetings: Array.isArray(obj.alternate_greetings)
       ? (obj.alternate_greetings as unknown[]).map(String)
@@ -112,7 +118,12 @@ export function useCharacterCards() {
     if (!cards) return;
     const idx = cards.findIndex((c) => c.id === id);
     if (idx < 0) return;
-    const copy = { ...cards[idx], id: genId(), embeddedWorldBookId: undefined, name: cards[idx].name + " (副本)" };
+    const original = cards[idx];
+    // The copy can share the editable scripts, while provenance still belongs to the original card.
+    const copy = {
+      ...original, id: genId(), embeddedWorldBookId: undefined, name: original.name + " (副本)",
+      embeddedRegexSourceCardId: original.embeddedRegexIds ? original.embeddedRegexSourceCardId ?? original.id : undefined,
+    };
     setCards([...cards.slice(0, idx + 1), copy, ...cards.slice(idx + 1)]);
   };
 

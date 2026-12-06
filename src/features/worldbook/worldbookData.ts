@@ -1,10 +1,10 @@
+import { normalizeFolders } from "./folders";
 import {
   getWorldBookSelective,
   normalizeWorldBookKeywords,
   type EntryPosition,
   type WorldBook,
   type WorldBookEntry,
-  type WorldBookFolder,
 } from "../../types/worldbook";
 import { genId } from "../../utils/id";
 
@@ -14,38 +14,6 @@ function record(value: unknown): Record<string, unknown> {
 
 function nonEmptyId(id: unknown): id is string {
   return typeof id === "string" && id.length > 0;
-}
-
-function normalizeFolders(input: unknown): WorldBookFolder[] {
-  if (!Array.isArray(input)) return [];
-  const folders = new Map<string, WorldBookFolder>();
-  for (const value of input) {
-    const { id, name, parentId } = record(value);
-    if (!nonEmptyId(id) || folders.has(id)) continue;
-    folders.set(id, {
-      id,
-      parentId: nonEmptyId(parentId) ? parentId : null,
-      name: typeof name === "string" && name.trim() ? name : "未命名文件夹",
-    });
-  }
-
-  // 每条父边只需访问一次。遇到断链或循环时提升一个文件夹，保留其条目与子树。
-  const checked = new Set<string>();
-  for (const start of folders.values()) {
-    const path = new Set<string>();
-    let current = start;
-    while (!checked.has(current.id)) {
-      path.add(current.id);
-      const parent = current.parentId === null ? undefined : folders.get(current.parentId);
-      if (!parent || path.has(parent.id)) {
-        current.parentId = null;
-        break;
-      }
-      current = parent;
-    }
-    for (const id of path) checked.add(id);
-  }
-  return [...folders.values()];
 }
 
 export function normalizeWorldBook(input: unknown): WorldBook {
