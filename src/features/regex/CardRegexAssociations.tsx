@@ -7,13 +7,14 @@ import { copyRegexResource, orderedRegexResources } from "./regexData";
 import { RegexAssociationOrder, RegexAssociationPicker, RegexExportOrder } from "./RegexAssociationPicker";
 import { isRegexScript } from "../../sillytavern/regex";
 
-export function CardRegexAssociations({ card, library, ready, extract, save, edit }: {
+export function CardRegexAssociations({ card, library, ready, extract, save, edit, test }: {
   card: CharacterCard;
   library: RegexLibrary;
   ready: boolean;
   extract(): void;
   save(associations: RegexAssociation[], copies: RegexResource[]): void;
   edit(id: string): void;
+  test(): void;
 }) {
   const [open, setOpen] = useState(false);
   const original = getEmbeddedRegex(card);
@@ -35,6 +36,7 @@ export function CardRegexAssociations({ card, library, ready, extract, save, edi
       </p>
       <div className="flex flex-wrap gap-2">
         <button className="btn" disabled={!ready} onClick={() => setOpen(true)}>管理正则关联</button>
+        <button className="btn" disabled={!ready || !rows.length} onClick={test}>测试角色卡正则</button>
         {extractable > 0 && (!hasEditable || missing) && <button className="btn" disabled={!ready}
           onClick={extract}>提取内嵌正则</button>}
       </div>

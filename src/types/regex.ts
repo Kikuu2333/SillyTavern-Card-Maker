@@ -29,6 +29,8 @@ export interface RegexSample {
   name: string;
   input: string;
   expected: string | null;
+  expectedMatches?: number;
+  expectedNamed?: Record<string, string | null>[];
   options: RegexTestOptions;
 }
 
@@ -78,4 +80,38 @@ export interface RegexLibrary {
   entries: RegexResource[];
   folders: WorldBookFolder[];
   groups: RegexGroup[];
+}
+
+export interface RegexTextTemplate {
+  id: string;
+  name: string;
+  input: string;
+  category: string;
+  description: string;
+  options?: RegexTestOptions;
+  createdAt: number;
+  updatedAt: number;
+}
+
+export type RegexTestTarget = { kind: "script" | "group" | "card"; id: string };
+export interface RegexScenario {
+  id: string;
+  name: string;
+  targets: RegexTestTarget[];
+}
+
+export interface RegexWorkbenchState {
+  input: string;
+  templateId: string;
+  scriptId: string;
+  mode: "single" | "sequence" | "compare";
+  stage: RegexTestOptions["stage"];
+  preview: "source" | "player" | "ai";
+  options: RegexTestOptions;
+  macroText: string;
+  width: number;
+  theme: "light" | "dark";
+  layout: "columns" | "rows" | "switch";
+  sequence: RegexTestTarget[];
+  scenarios: RegexScenario[];
 }

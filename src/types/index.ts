@@ -28,7 +28,7 @@ export const PAGES: PageMeta[] = [
     title: "预设",
     chatPlaceholder: "描述你想要的预设，例如：我想做一个适合长篇角色扮演的预设，回复主动一些，文学性较高……",
   },
-  { id: "regex", title: "正则", chatPlaceholder: "" },
+  { id: "regex", title: "正则", chatPlaceholder: "描述匹配规则、美化方案或测试问题…" },
   {
     id: "archive",
     title: "存档",

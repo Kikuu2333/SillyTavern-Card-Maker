@@ -1,9 +1,10 @@
 import { useEffect, useId, useRef, useState } from "react";
 
-export function RegexTextEditor({ label, value, onChange, rows }: {
+export function RegexTextEditor({ label, value, onChange, rows, onSelection }: {
   label: string;
   value: string;
-  onChange(value: string): void;
+  onChange?(value: string): void;
+  onSelection?(start: number, end: number): void;
   rows: number;
 }) {
   const field = useRef<HTMLTextAreaElement>(null);
@@ -34,7 +35,7 @@ export function RegexTextEditor({ label, value, onChange, rows }: {
     // insertText participates in the native textarea undo history on supporting WebViews.
     const inserted = text ? document.execCommand("insertText", false, text) : document.execCommand("delete");
     if (!inserted) editor.setRangeText(text, start, end, "end");
-    onChange(editor.value);
+    onChange?.(editor.value);
   };
 
   return (
@@ -55,10 +56,12 @@ export function RegexTextEditor({ label, value, onChange, rows }: {
             }
           })();
         }}>复制文本</button>
-        <button className="btn" aria-expanded={searchOpen} onClick={() => setSearchOpen(!searchOpen)}>查找替换</button>
+        <button className="btn" aria-expanded={searchOpen} onClick={() => setSearchOpen(!searchOpen)}>{onChange ? "查找替换" : "查找文本"}</button>
       </div>
       <textarea id={fieldId} ref={field} className="textarea font-mono" rows={rows}
-        spellCheck={false} wrap="off" value={value} onChange={(event) => onChange(event.currentTarget.value)}
+        spellCheck={false} wrap="off" value={value} readOnly={!onChange}
+        onChange={(event) => onChange?.(event.currentTarget.value)}
+        onSelect={(event) => onSelection?.(event.currentTarget.selectionStart, event.currentTarget.selectionEnd)}
         onKeyDown={(event) => {
           if ((event.ctrlKey || event.metaKey) && event.key.toLowerCase() === "f") {
             event.preventDefault();
@@ -69,10 +72,10 @@ export function RegexTextEditor({ label, value, onChange, rows }: {
         <div className="flex flex-wrap items-center gap-2">
           <input ref={searchField} className="input max-w-56" aria-label={label + "查找"} placeholder="查找文字" value={query}
             onChange={(event) => setQuery(event.target.value)} onKeyDown={(event) => { if (event.key === "Enter") find(); }} />
-          <input className="input max-w-56" aria-label={label + "替换为"} placeholder="替换为" value={replacement}
-            onChange={(event) => setReplacement(event.target.value)} />
+          {onChange && <input className="input max-w-56" aria-label={label + "替换为"} placeholder="替换为" value={replacement}
+            onChange={(event) => setReplacement(event.target.value)} />}
           <button className="btn" disabled={!query} onClick={find}>查找下一处</button>
-          <button className="btn" disabled={!query} onClick={() => {
+          {onChange && <><button className="btn" disabled={!query} onClick={() => {
             const editor = field.current;
             if (!editor) return;
             const { selectionStart, selectionEnd } = editor;
@@ -85,7 +88,7 @@ export function RegexTextEditor({ label, value, onChange, rows }: {
             const parts = editor.value.split(query);
             if (parts.length > 1) insert(editor, parts.join(replacement), 0, editor.value.length);
             setNotice("已替换 " + (parts.length - 1) + " 处。");
-          }}>替换全部</button>
+          }}>替换全部</button></>}
         </div>
       )}
       {notice && <p role="status" className="text-xs text-muted">{notice}</p>}

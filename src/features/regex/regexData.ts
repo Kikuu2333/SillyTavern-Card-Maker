@@ -36,6 +36,11 @@ function readSample(value: unknown): RegexSample {
     name: typeof sample.name === "string" ? sample.name : "测试样本",
     input: typeof sample.input === "string" ? sample.input : "",
     expected: typeof sample.expected === "string" ? sample.expected : null,
+    ...(typeof sample.expectedMatches === "number" && Number.isSafeInteger(sample.expectedMatches) && sample.expectedMatches >= 0
+      ? { expectedMatches: sample.expectedMatches } : {}),
+    ...(Array.isArray(sample.expectedNamed) && sample.expectedNamed.every((group) => group === asRecord(group) &&
+      Object.values(asRecord(group)).every((value) => value === null || typeof value === "string"))
+      ? { expectedNamed: sample.expectedNamed as RegexSample["expectedNamed"] } : {}),
     options: {
       stage: stage === "message" || stage === "display" || stage === "prompt" ? stage : "direct",
       placement: typeof options.placement === "number" ? options.placement : defaultTestOptions.placement,

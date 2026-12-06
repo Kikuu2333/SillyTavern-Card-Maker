@@ -1,0 +1,200 @@
+import { useEffect, useState } from "react";
+import type { CharacterCard } from "../../types/character";
+import { WorldBookDialog } from "../worldbook/WorldBookDialog";
+import { regexImpactCardNames } from "./characterRegex";
+import { regexPlanImpact, sampleResult, type RegexAiScope, type RegexAiChange } from "./regexAiOperations";
+import { RegexTextEditor } from "./RegexTextEditor";
+import type { RegexReviewTest, useRegexAuthoring } from "./useRegexAuthoring";
+
+type Authoring = ReturnType<typeof useRegexAuthoring>;
+const scopes: Record<RegexAiScope, string> = {
+  any: "资源库操作", script: "当前整条正则", findRegex: "只改查找表达式", replaceString: "只改替换内容",
+  configuration: "只改执行配置", scriptName: "只改名称", selection: "只改选中文字",
+};
+const actions: Record<string, string> = {
+  create_script: "创建正则", update_script: "修改正则", patch_text: "局部修改", delete_script: "删除正则",
+  move_script: "移动正则", create_folder: "创建文件夹", create_group: "创建正则组", set_group_members: "调整组成员及顺序",
+  add_group_member: "添加组成员", remove_group_member: "移除组成员",
+};
+
+export function RegexAuthoringSettings({ ai, selected }: { ai: Authoring; selected: boolean }) {
+  const [open, setOpen] = useState(false);
+  const [query, setQuery] = useState("");
+  const [onlySelected, setOnlySelected] = useState(false);
+  const [page, setPage] = useState(0);
+  const filtered = ai.items.filter(({ key, label }) => (!onlySelected || ai.manual.includes(key)) &&
+    label.toLocaleLowerCase().includes(query.toLocaleLowerCase()));
+  return <div className="space-y-2 border-b border-border p-2">
+    <div className="flex flex-wrap items-center gap-2">
+      <label className="text-xs">修改范围 <select className="input inline-block max-w-48" value={ai.scope}
+        onChange={(event) => ai.setScope(event.target.value as RegexAiScope)}>
+        {Object.entries(scopes).map(([value, label]) => <option key={value} value={value}
+          disabled={value !== "any" && (!selected || value === "selection" && !ai.selection)}>{label}</option>)}
+      </select></label>
+      <button className="btn" onClick={() => setOpen(true)}>正则创作参考</button>
+    </div>
+    {ai.scope === "selection" && <p className="break-all text-xs text-muted">
+      {ai.selection ? ai.selection.field + " [" + ai.selection.start + ", " + ai.selection.end + ") · " +
+        ai.selection.text.slice(0, 100) : "请在当前正则的编辑框里选中文字。"}
+    </p>}
+    <div className="flex flex-wrap gap-2 text-xs">
+      <label className="flex items-center gap-1"><input type="checkbox" checked={ai.includeReplacement}
+        onChange={(event) => ai.setIncludeReplacement(event.target.checked)} />附当前完整替换内容</label>
+      <label className="flex items-center gap-1"><input type="checkbox" checked={ai.useCurrentInput}
+        onChange={(event) => ai.setUseCurrentInput(event.target.checked)} />审核时测试工作台原文</label>
+    </div>
+    {ai.resultReferences && <label className="block truncate text-xs">测试参考 · {ai.resultReferences.name}
+      <select className="input" value={ai.resultMode} onChange={(event) => ai.setResultMode(event.target.value as typeof ai.resultMode)}>
+        <option value="off">关闭测试参考</option><option value="summary">发送诊断摘要</option><option value="full">发送完整输入、输出及匹配</option>
+      </select>
+    </label>}
+    {ai.notice && <div className="flex items-center justify-between gap-1 text-xs text-muted" role="status">
+      {ai.notice}<button aria-label="关闭通知" className="btn btn-ghost" onClick={ai.clearNotice}>×</button>
+    </div>}
+    {open && <WorldBookDialog title="正则创作参考" close={() => setOpen(false)} wide>
+      <div className="space-y-2">
+        <p className="text-xs text-muted">世界书仍可在聊天的「世界书参考」里按整本、目录或条目选取。手选资料全文发送。自定义模式按每项字符数节选。</p>
+        <div className="flex flex-wrap items-center gap-2">
+          <label className="text-xs">参考方式 <select className="input inline-block w-32" value={ai.referenceMode}
+            onChange={(event) => ai.setReferenceMode(event.target.value as typeof ai.referenceMode)}>
+            <option value="manual">手动选择</option><option value="custom">自定义</option>
+            <option value="full">所有资源全文</option><option value="off">关闭</option>
+          </select></label>
+          {ai.referenceMode === "custom" && <label className="text-xs">每项字符数 <input className="input inline-block w-28" type="number"
+            min="0" value={ai.referenceLimit} onChange={(event) => ai.setReferenceLimit(Math.max(0, Number(event.target.value)))} /></label>}
+        </div>
+        {(ai.referenceMode === "manual" || ai.referenceMode === "custom") && <>
+          <input className="input" aria-label="搜索正则创作参考" value={query} onChange={(event) => { setQuery(event.target.value); setPage(0); }} />
+          <div className="flex gap-2">
+            <button className="btn" aria-pressed={onlySelected} onClick={() => { setOnlySelected(!onlySelected); setPage(0); }}>
+              {onlySelected ? "显示全部" : "只看已选"} · {ai.manual.length}
+            </button>
+            <button className="btn" onClick={() => { ai.setManual([]); setPage(0); }}>清空选择</button>
+          </div>
+          <ul className="max-h-72 space-y-1 overflow-auto">
+            {filtered.slice(page * 50, page * 50 + 50).map(({ key, label }) => <li key={key}>
+              <label className="flex items-center gap-2 text-sm"><input type="checkbox" checked={ai.manual.includes(key)}
+                onChange={(event) => ai.setManual(event.target.checked ? [...ai.manual, key] : ai.manual.filter((id) => id !== key))} />{label}</label>
+            </li>)}
+          </ul>
+          {filtered.length > 50 && <div className="flex gap-2">
+            <button className="btn" disabled={page === 0} onClick={() => setPage(page - 1)}>上一页</button>
+            <button className="btn" disabled={(page + 1) * 50 >= filtered.length} onClick={() => setPage(page + 1)}>下一页</button>
+          </div>}
+        </>}
+      </div>
+    </WorldBookDialog>}
+  </div>;
+}
+
+function TestReview({ item, repair, checked, select }: {
+  item: RegexReviewTest; repair(): void; checked: boolean; select(): void;
+}) {
+  const [open, setOpen] = useState(false);
+  const status = item.error ?? (item.value ? sampleResult(item.sample, item.value) : "未执行");
+  return <details className="space-y-2 rounded border border-border p-2" onToggle={(event) => setOpen(event.currentTarget.open)}>
+    <summary className="cursor-pointer text-sm">{item.scriptName} · {item.sample.name} · {status}</summary>
+    {item.proposed && <label className="flex items-center gap-2 text-xs">
+      <input type="checkbox" checked={checked} onChange={select} />另存至公共模板
+    </label>}
+    <button className="btn" onClick={repair}>带本次结果继续修改</button>
+    {open && <>
+      <RegexTextEditor label="样本输入" value={item.sample.input} rows={3} />
+      {item.sample.expected !== null && <RegexTextEditor label="预期输出" value={item.sample.expected} rows={3} />}
+      {item.value && <>
+        <p className="text-xs">实际匹配 {item.value.matches.length} 次
+          {item.sample.expectedMatches !== undefined && " · 预期 " + item.sample.expectedMatches + " 次"}
+          {item.value.unresolvedMacros.length > 0 && " · 未解析宏 " + item.value.unresolvedMacros.join("、")}</p>
+        <RegexTextEditor label="实际输出" value={item.value.output} rows={3} />
+      </>}
+    </>}
+  </details>;
+}
+
+function ChangePreview({ field, offset, before, after }: RegexAiChange) {
+  const [open, setOpen] = useState(false);
+  const show = (value: unknown) => typeof value === "string" ? value : value === undefined ? "" : JSON.stringify(value);
+  return <details className="space-y-1" onToggle={(event) => setOpen(event.currentTarget.open)}>
+    <summary className="cursor-pointer text-xs">{field}{offset !== undefined && " · UTF-16 位置 " + offset}</summary>
+    {open && <div className="grid gap-2 sm:grid-cols-2">
+      <RegexTextEditor label="修改前" value={show(before)} rows={3} />
+      <RegexTextEditor label="修改后" value={show(after)} rows={3} />
+    </div>}
+  </details>;
+}
+
+export function RegexAiReviewDialog({ ai, cards }: { ai: Authoring; cards: readonly CharacterCard[] }) {
+  const review = ai.review!;
+  const [copy, setCopy] = useState(false);
+  const [plan, setPlan] = useState(review.plan);
+  const [tests, setTests] = useState<RegexReviewTest[]>([]);
+  const [checking, setChecking] = useState(!plan.invalid);
+  const [testError, setTestError] = useState("");
+  const [confirmRisk, setConfirmRisk] = useState(false);
+  const [saveSamples, setSaveSamples] = useState(true);
+  const [asTemplates, setAsTemplates] = useState<string[]>([]);
+  const [trial, setTrial] = useState(0);
+  const originalImpact = regexPlanImpact(review.plan, cards);
+  const impact = regexPlanImpact(plan, cards);
+  const risks = plan.deleted.size > 0 || plan.moved.size > 1 || impact.cards.length > 0 ||
+    Boolean(testError) || tests.some((item) => item.error || item.value && sampleResult(item.sample, item.value) !== "通过" &&
+      (item.sample.expected !== null || item.sample.expectedMatches !== undefined || item.sample.expectedNamed !== undefined));
+  useEffect(() => {
+    if (plan.invalid) return;
+    const controller = new AbortController();
+    setChecking(true);
+    setTestError("");
+    setTests([]);
+    setConfirmRisk(false);
+    setAsTemplates([]);
+    void ai.testPlan(plan, controller.signal).then((results) => {
+      if (!controller.signal.aborted) setTests(results);
+    }).catch((reason: unknown) => {
+      if (!controller.signal.aborted) setTestError(String(reason));
+    }).finally(() => {
+      if (!controller.signal.aborted) setChecking(false);
+    });
+    return () => controller.abort();
+  }, [plan, trial]);
+
+  return <WorldBookDialog title="审核 AI 正则操作" close={ai.closeReview} wide>
+    <div className="space-y-3">
+      {plan.description && <p className="whitespace-pre-wrap break-all text-sm">{plan.description}</p>}
+      {review.message && <p className="text-sm text-danger" role="alert">{review.message}</p>}
+      {impact.cards.length > 0 && <p className="text-sm text-danger">影响角色卡 {regexImpactCardNames(impact.cards)}</p>}
+      {impact.groups.length > 0 && <p className="text-xs text-muted">影响正则组 {impact.groups.map(({ name }) => name).join("、")}</p>}
+      {originalImpact.cards.length > 0 && review.plan.updated.size > 0 && !review.plan.invalid &&
+        !review.plan.deleted.size && !review.plan.moved.size && !review.plan.groups.size && <label className="flex items-center gap-2 text-sm">
+          <input type="checkbox" checked={copy} onChange={(event) => {
+            setCopy(event.target.checked);
+            setPlan(event.target.checked ? ai.copyPlanScripts(review.plan) : review.plan);
+          }} />将本次修改保存为独立副本，保留原卡引用
+        </label>}
+      <ol className="space-y-2">
+        {plan.rows.map(({ action, target, detail, error, changes }, index) => <li className="space-y-1 rounded bg-panel-2 p-2" key={index}>
+          <p className="break-all text-sm">{actions[action] ?? action} · {target} {detail}</p>
+          {error && <p role="alert" className="break-all text-xs text-danger">{error}</p>}
+          {changes?.map((change) => <ChangePreview key={change.field} {...change} />)}
+        </li>)}
+      </ol>
+      {checking && <p role="status" className="text-sm text-muted">正在使用 Worker 执行审核样本…</p>}
+      {testError && <p role="alert" className="text-sm text-danger">{testError}</p>}
+      {!checking && !plan.invalid && <>
+        {!tests.length && <p className="text-xs text-muted">本次未运行样本。可在创作面板启用「审核时测试工作台原文」。</p>}
+        {tests.map((item, index) => <TestReview key={item.sample.id + index} item={item}
+          repair={() => ai.repair(item)} checked={asTemplates.includes(item.sample.id)}
+          select={() => setAsTemplates(asTemplates.includes(item.sample.id) ? asTemplates.filter((id) => id !== item.sample.id) : [...asTemplates, item.sample.id])} />)}
+        {plan.tests.length > 0 && <label className="flex items-center gap-2 text-xs"><input type="checkbox" checked={saveSamples}
+          onChange={(event) => setSaveSamples(event.target.checked)} />保存 AI 提议为专属样本快照</label>}
+        {risks && <label className="flex items-center gap-2 text-sm"><input type="checkbox" checked={confirmRisk}
+          onChange={(event) => setConfirmRisk(event.target.checked)} />我已核对共享影响、批量修改或样本失败</label>}
+      </>}
+      <div className="flex flex-wrap justify-end gap-2">
+        {!checking && !plan.invalid && <button className="btn" onClick={() => setTrial(trial + 1)}>重新运行审核样本</button>}
+        <button className="btn" onClick={ai.closeReview}>继续修改</button>
+        <button className="btn btn-primary" disabled={checking || plan.invalid || !!review.message || risks && !confirmRisk}
+          onClick={() => ai.confirm(plan, saveSamples, tests.filter(({ proposed, sample }) => proposed && asTemplates.includes(sample.id)))}>确认应用</button>
+      </div>
+    </div>
+  </WorldBookDialog>;
+}

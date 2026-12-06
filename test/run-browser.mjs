@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { spawn } from "node:child_process";
 import { once } from "node:events";
-import { existsSync, mkdtempSync, rmSync } from "node:fs";
+import { existsSync, mkdtempSync, readFileSync, rmSync } from "node:fs";
 import { createServer } from "node:http";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -9,10 +9,15 @@ import { build } from "esbuild";
 import { createServer as createViteServer } from "vite";
 
 const workerSuite = process.argv[2] === "regex";
+const workbenchSuite = process.argv[2] === "workbench";
+const useVite = workerSuite || workbenchSuite;
 const temp = mkdtempSync(join(tmpdir(), "stcm-browser-"));
-const vite = workerSuite ? await createViteServer({
-  cacheDir: join(temp, "vite"), configFile: false, appType: "custom",
-  server: { middlewareMode: true, hmr: false },
+const vite = useVite ? await createViteServer({
+  cacheDir: join(temp, "vite"), configFile: workbenchSuite ? undefined : false, appType: "custom",
+  server: { middlewareMode: true, hmr: false, ws: false },
+  ...(workbenchSuite ? { optimizeDeps: {
+    noDiscovery: true, include: ["react", "react-dom", "react-dom/client", "react/jsx-runtime", "react/jsx-dev-runtime", "markdown-it", "dompurify"],
+  } } : {}),
 }) : undefined;
 
 const browser = process.env.CHROMIUM_BIN ?? (
@@ -20,18 +25,26 @@ const browser = process.env.CHROMIUM_BIN ?? (
     ? join(process.env.ProgramFiles ?? "C:\\Program Files", "Google", "Chrome", "Application", "chrome.exe")
     : existsSync("/usr/lib/chromium/chromium") ? "/usr/lib/chromium/chromium" : "google-chrome"
 );
-const coverBundle = workerSuite ? undefined : (await build({
+const coverBundle = useVite ? undefined : (await build({
   entryPoints: ["test/character-cover.browser.ts"], bundle: true, platform: "browser", write: false,
 })).outputFiles[0].contents;
 const { promise: result, resolve, reject } = Promise.withResolvers();
+let canaries = 0;
 const server = createServer(async (request, response) => {
   if (request.url === "/result" && request.method === "POST") {
     let report = "";
     for await (const bytes of request) report += bytes;
     response.writeHead(204).end();
     resolve(report);
+  } else if (workbenchSuite && request.url === "/blocked-resource") {
+    canaries++;
+    response.writeHead(204).end();
+  } else if (workbenchSuite && request.url === "/workbench-app") {
+    const html = await vite.transformIndexHtml("/workbench-app", readFileSync("index.html", "utf8"));
+    response.writeHead(200, { "content-type": "text/html;charset=UTF-8" }).end(html);
   } else if (request.url === "/") {
-    const entry = workerSuite ? '<script type="module" src="/test/regex.browser.ts"></script>' : '<script defer src="/test.js"></script>';
+    const entry = workbenchSuite ? '<script type="module" src="/test/regex-workbench.browser.ts"></script>'
+      : workerSuite ? '<script type="module" src="/test/regex.browser.ts"></script>' : '<script defer src="/test.js"></script>';
     response.writeHead(200, { "content-type": "text/html;charset=UTF-8" }).end('<!doctype html><meta charset="utf-8">' + entry);
   } else if (vite) {
     vite.middlewares(request, response, () => response.writeHead(404).end());
@@ -52,13 +65,20 @@ let diagnostics = "";
 child.stderr.on("data", (part) => { diagnostics = (diagnostics + part).slice(-1600); });
 child.on("error", reject);
 child.on("exit", (code) => reject(new Error("Chromium 已退出（" + code + "）。" + diagnostics)));
-const timeout = setTimeout(() => reject(new Error("Chromium 测试超时。" + diagnostics)), 30_000);
+const timeout = setTimeout(() => reject(new Error("Chromium 测试超时。" + diagnostics)), workbenchSuite ? 90_000 : 30_000);
 try {
   const report = await result;
-  assert.equal(report, "PASS");
-  console.log(workerSuite
+  if (workbenchSuite) {
+    const data = JSON.parse(report);
+    assert.equal(data.status, "PASS", data.error);
+    assert.equal(canaries, 0, "A resource request left the preview.");
+    console.log("Regex Workbench passed in Chromium: " + JSON.stringify(data.metrics));
+  } else {
+    assert.equal(report, "PASS");
+    console.log(workerSuite
     ? "Regex Worker tests passed in Chromium: timeout, cancellation, recovery, errors and large literal output."
     : "PNG cover tests passed in Chromium: JPEG, transparent WebP, dual card data and persisted original.");
+  }
 } finally {
   clearTimeout(timeout);
   server.closeAllConnections();

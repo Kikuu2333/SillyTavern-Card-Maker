@@ -6,6 +6,9 @@ import WorldBookPage from "./pages/WorldBookPage";
 import PresetPage from "./pages/PresetPage";
 import ArchivePage from "./pages/ArchivePage";
 import RegexPage from "./pages/RegexPage";
+import { RegexAuthoringSettings, RegexAiReviewDialog } from "./features/regex/RegexAuthoring";
+import { useRegexAuthoring } from "./features/regex/useRegexAuthoring";
+import { useRegexWorkbench } from "./features/regex/useRegexWorkbench";
 import { useRegexLibrary } from "./features/regex/regexContext";
 import SettingsPage from "./pages/SettingsPage";
 import { useCharacterCtx } from "./features/character/characterContext";
@@ -24,19 +27,35 @@ export default function App() {
   const character = useCharacterCtx();
   const worldbook = useWorldBookCtx();
   const preset = usePresetCtx();
-  const { savedAt: regexSavedAt } = useRegexLibrary();
-  const [regexId, setRegexId] = useState<string>();
+  const { savedAt: regexSavedAt, library: regexLibrary } = useRegexLibrary();
+  const work = useRegexWorkbench();
+  const regexAi = useRegexAuthoring(work, character.cards ?? []);
+  const [workspaceView, setWorkspaceView] = useState(false);
+  const [regexAiOpen, setRegexAiOpen] = useState(false);
+  const hasRegex = regexLibrary.entries.some(({ id }) => id === work.state.scriptId);
+  const selectRegex = (id?: string) => {
+    work.update({ scriptId: id ?? "" });
+    if (!id && regexAi.scope !== "any") regexAi.setScope("any");
+  };
   const content = {
     character: <CharacterPage onEditWorldBook={(id) => {
       worldbook.selectBook(id);
       setPage("worldbook");
     }} onEditRegex={(id) => {
-      setRegexId(id);
+      selectRegex(id);
+      setWorkspaceView(false);
+      setPage("regex");
+    }} onTestRegex={(id) => {
+      work.update({ mode: "sequence", sequence: [{ kind: "card", id }] });
+      setWorkspaceView(true);
       setPage("regex");
     }} />,
     worldbook: <WorldBookPage visible={page === "worldbook"} />,
     preset: <PresetPage />,
-    regex: <RegexPage requestedId={regexId} onSelect={setRegexId} />,
+    regex: <RegexPage requestedId={work.state.scriptId} onSelect={selectRegex} work={work}
+      workspaceView={workspaceView} active={page === "regex"} setWorkspaceView={setWorkspaceView}
+      refer={(value) => { regexAi.refer(value); setRegexAiOpen(true); }} onPrecision={regexAi.setSelection}
+      aiOpen={regexAiOpen} toggleAi={() => setRegexAiOpen(!regexAiOpen)} />,
     archive: <ArchivePage />,
     settings: <SettingsPage />,
   };
@@ -113,17 +132,22 @@ export default function App() {
       </header>
 
       <div className="flex min-h-0 flex-1">
-        {PAGES.filter((p) => p.id === "character" || p.id === "worldbook" || p.id === "preset").map((p) => (
+        {PAGES.filter((p) => p.id === "character" || p.id === "worldbook" || p.id === "preset" || p.id === "regex").map((p) => (
           <aside
             key={p.id}
             className={
               "w-[38%] min-w-[340px] max-w-[600px] shrink-0 flex-col border-r border-border bg-panel " +
-              (p.id === page ? "flex" : "hidden")
+              (p.id === page && (p.id !== "regex" || regexAiOpen) ? "flex" : "hidden")
             }
           >
+            {p.id === "regex" && <RegexAuthoringSettings ai={regexAi} selected={hasRegex} />}
             <ChatPanel
               page={p}
               onOpenSettings={() => setPage("settings")}
+              extraContext={p.id === "regex" ? regexAi.referenceContext : undefined}
+              requestAction={p.id === "regex" ? "生成正则计划" : undefined}
+              awaitingReview={p.id === "regex" && Boolean(regexAi.review)}
+              extraUndo={p.id === "regex" ? { depth: regexAi.undoDepth, fn: regexAi.undoLast } : undefined}
               controller={
                 p.id === "character"
                   ? character.controller
@@ -131,7 +155,7 @@ export default function App() {
                     ? worldbook.controller
                     : p.id === "preset"
                       ? preset.controller
-                      : undefined
+                      : regexAi.controller
               }
             />
           </aside>
@@ -147,6 +171,7 @@ export default function App() {
           </main>
         ))}
       </div>
+      {page === "regex" && regexAi.review && <RegexAiReviewDialog ai={regexAi} cards={character.cards ?? []} />}
     </div>
   );
 }

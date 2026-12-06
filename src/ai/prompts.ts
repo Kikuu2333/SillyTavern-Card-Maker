@@ -295,6 +295,7 @@ export const FEATURE_SYSTEM_PROMPTS: Record<FeatureKey, string> = {
 不要把角色卡写成世界百科，也不要把预设规则重复塞入角色卡。
 
 **优先保证角色的可扮演性、长期稳定性、辨识度以及与关联世界书和预设的一致性，而不是单纯追求设定数量。**`,
+  regex: "你正在协助用户用自然语言设计 SillyTavern 正则、HTML/CSS 美化与测试样本。解释用途、匹配条件、捕获及显示层/提示词层的作用。用实际测试验证行为。",
   worldbook: `你正在辅助用户设计和创作 SillyTavern 世界书（World Info / Lorebook）。
 
 你的核心目标是建立一套能够在实际角色扮演过程中被模型正确理解、按需调用，并长期保持一致的世界信息，而不是单纯编写百科全书式设定集。
