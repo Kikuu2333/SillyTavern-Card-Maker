@@ -70,6 +70,10 @@ export interface RegexGroup {
   scriptIds: string[];
 }
 
+export type RegexAssociation =
+  | { kind: "script"; id: string; copied?: true }
+  | { kind: "group"; id: string };
+
 export interface RegexLibrary {
   entries: RegexResource[];
   folders: WorldBookFolder[];

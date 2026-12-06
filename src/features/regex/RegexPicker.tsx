@@ -12,33 +12,45 @@ export function RegexOrder({ ids, library, onChange }: {
   onChange(ids: string[]): void;
 }) {
   const byId = new Map(library.entries.map((entry) => [entry.id, entry]));
-  if (!ids.length) return <p className="text-xs text-muted">尚未选择正则。</p>;
+  const rows = ids.map((id) => {
+    const entry = byId.get(id);
+    return {
+      key: id, name: entry ? regexLabel(entry.script.scriptName) : "资源已移除",
+      detail: entry?.script.disabled ? "禁用" : undefined,
+    };
+  });
+  return <RegexOrderList rows={rows} onMove={(index, delta) => onChange(reorderIds(ids, ids[index], delta))}
+    onRemove={(index) => onChange(ids.filter((_, position) => position !== index))} />;
+}
+
+export function RegexOrderList({ rows, label = "执行顺序", onMove, onRemove }: {
+  rows: { key: string; name: string; detail?: string }[];
+  label?: string;
+  onMove?(index: number, delta: -1 | 1): void;
+  onRemove?(index: number): void;
+}) {
+  if (!rows.length) return <p className="text-xs text-muted">尚未选择正则。</p>;
   return (
-    <ol aria-label="执行顺序" className="max-h-48 space-y-1 overflow-y-auto">
-      {ids.map((id, index) => {
-        const entry = byId.get(id);
-        const name = entry ? regexLabel(entry.script.scriptName) : "资源已移除";
-        return (
-          <li key={id} className="flex items-center gap-1 text-xs">
-            <span className="min-w-0 flex-1 truncate">{index + 1}. {name}{entry?.script.disabled && "（禁用）"}</span>
-            <button className="btn" disabled={index === 0} aria-label={"上移 " + name}
-              onClick={() => onChange(reorderIds(ids, id, -1))}>↑</button>
-            <button className="btn" disabled={index === ids.length - 1} aria-label={"下移 " + name}
-              onClick={() => onChange(reorderIds(ids, id, 1))}>↓</button>
-            <button className="btn" aria-label={"移除 " + name}
-              onClick={() => onChange(ids.filter((item) => item !== id))}>移除</button>
-          </li>
-        );
-      })}
+    <ol aria-label={label} className="max-h-48 space-y-1 overflow-y-auto">
+      {rows.map(({ key, name, detail }, index) => (
+        <li key={key} className="flex flex-wrap items-center gap-1 text-xs">
+          <span className="min-w-0 flex-1 break-words">{index + 1}. {name}{detail && "（" + detail + "）"}</span>
+          {onMove && <>
+            <button className="btn" disabled={index === 0} aria-label={"上移 " + name} onClick={() => onMove(index, -1)}>↑</button>
+            <button className="btn" disabled={index === rows.length - 1} aria-label={"下移 " + name} onClick={() => onMove(index, 1)}>↓</button>
+          </>}
+          {onRemove && <button className="btn" aria-label={"移除 " + name} onClick={() => onRemove(index)}>移除</button>}
+        </li>
+      ))}
     </ol>
   );
 }
 
-export function RegexPicker({ library, ids, onChange, groups = true, onCopy }: {
+export function RegexPicker({ library, ids, onChange, groupSelection, onCopy }: {
   library: RegexLibrary;
   ids: string[];
   onChange(ids: string[]): void;
-  groups?: boolean;
+  groupSelection?: { ids: ReadonlySet<string>; add(id: string): void; clear(): void };
   onCopy?(ids: string[]): void;
 }) {
   const [search, setSearch] = useState("");
@@ -53,7 +65,8 @@ export function RegexPicker({ library, ids, onChange, groups = true, onCopy }: {
           value={search} onChange={(event) => setSearch(event.target.value)} />
         <button className="btn" disabled={entries.every(({ id }) => selected.has(id))}
           onClick={() => add(entries.map(({ id }) => id))}>全选匹配项</button>
-        <button className="btn" disabled={!ids.length} onClick={() => onChange([])}>清空</button>
+        <button className="btn" disabled={!ids.length && !groupSelection?.ids.size}
+          onClick={() => groupSelection ? groupSelection.clear() : onChange([])}>清空</button>
       </div>
       <div className="max-h-40 space-y-1 overflow-y-auto rounded border border-border p-2">
         {entries.length === 0 && <p className="text-xs text-muted">没有匹配的正则。</p>}
@@ -64,21 +77,23 @@ export function RegexPicker({ library, ids, onChange, groups = true, onCopy }: {
                 event.target.checked ? add([id]) : onChange(ids.filter((item) => item !== id))} />
               <span className="truncate">{regexLabel(script.scriptName)}</span>
             </label>
-            {onCopy && <button className="btn" onClick={() => onCopy([id])}>复制并关联</button>}
+            {onCopy && <button className="btn" onClick={() => onCopy([id])}>创建独立副本并关联</button>}
           </div>
         ))}
       </div>
-      {groups && library.groups.length > 0 && (
+      {groupSelection && library.groups.length > 0 && (
         <details>
           <summary className="cursor-pointer text-sm">选择正则组</summary>
           <ul className="mt-1 max-h-36 space-y-1 overflow-y-auto">
             {library.groups.map((group) => (
-              <li key={group.id} className="flex items-center gap-1 text-xs">
-                <span className="min-w-0 flex-1 truncate">{group.name} · {group.scriptIds.length} 条</span>
+              <li key={group.id} className="flex flex-wrap items-center gap-1 text-xs">
+                <span className="min-w-28 flex-1 break-words">{group.name} · {group.scriptIds.length} 条</span>
+                <button className="btn" disabled={groupSelection.ids.has(group.id)}
+                  onClick={() => groupSelection.add(group.id)}>动态引用组</button>
                 <button className="btn" disabled={group.scriptIds.every((id) => selected.has(id))}
-                  onClick={() => add(group.scriptIds)}>加入整组</button>
+                  onClick={() => add(group.scriptIds)}>展开并逐条关联</button>
                 {onCopy && <button className="btn" disabled={!group.scriptIds.length}
-                  onClick={() => onCopy(group.scriptIds)}>复制整组</button>}
+                  onClick={() => onCopy(group.scriptIds)}>创建独立副本并关联</button>}
               </li>
             ))}
           </ul>

@@ -1,10 +1,10 @@
 import { useState } from "react";
 import type { CharacterCard } from "../../types/character";
-import type { RegexLibrary, RegexResource } from "../../types/regex";
+import type { RegexAssociation, RegexLibrary, RegexResource } from "../../types/regex";
 import { WorldBookDialog } from "../worldbook/WorldBookDialog";
-import { getEmbeddedRegex, hasEditableEmbeddedRegex, packageCharacterRegex } from "./characterRegex";
+import { cardRegexAssociations, getEmbeddedRegex, hasEditableEmbeddedRegex, packageCharacterRegex } from "./characterRegex";
 import { copyRegexResource, orderedRegexResources } from "./regexData";
-import { regexLabel, RegexOrder, RegexPicker } from "./RegexPicker";
+import { RegexAssociationOrder, RegexAssociationPicker, RegexExportOrder } from "./RegexAssociationPicker";
 import { isRegexScript } from "../../sillytavern/regex";
 
 export function CardRegexAssociations({ card, library, ready, extract, save, edit }: {
@@ -12,13 +12,13 @@ export function CardRegexAssociations({ card, library, ready, extract, save, edi
   library: RegexLibrary;
   ready: boolean;
   extract(): void;
-  save(ids: string[], copies: RegexResource[]): void;
+  save(associations: RegexAssociation[], copies: RegexResource[]): void;
   edit(id: string): void;
 }) {
   const [open, setOpen] = useState(false);
   const original = getEmbeddedRegex(card);
   const extractable = original.filter(isRegexScript).length;
-  const associated = orderedRegexResources(library, card.regexIds ?? []);
+  const associations = cardRegexAssociations(card) ?? [];
   const hasEditable = hasEditableEmbeddedRegex(card, library);
   const live = new Set(library.entries.map(({ id }) => id));
   const missing = card.embeddedRegexIds?.some((id) => id && !live.has(id));
@@ -29,7 +29,8 @@ export function CardRegexAssociations({ card, library, ready, extract, save, edi
     <section className="card space-y-2 p-3">
       <h2 className="text-sm font-semibold">角色卡正则</h2>
       <p className="text-xs text-muted">
-        原内嵌 {original.length} 条 · 已关联 {associated.length} 条 · 默认导出 {rows.length} 条
+        原内嵌 {original.length} 条 · 已关联 {rows.filter(({ resourceId }) => resourceId !== undefined).length} 条
+        {" · 默认导出 " + rows.length + " 条"}
         {status && " · " + status}
       </p>
       <div className="flex flex-wrap gap-2">
@@ -37,18 +38,16 @@ export function CardRegexAssociations({ card, library, ready, extract, save, edi
         {extractable > 0 && (!hasEditable || missing) && <button className="btn" disabled={!ready}
           onClick={extract}>提取内嵌正则</button>}
       </div>
-      {associated.length > 0 && (
-        <ul className="max-h-36 space-y-1 overflow-y-auto" aria-label="关联正则">
-          {associated.map(({ id, script }) => (
-            <li key={id} className="flex items-center gap-2 text-xs">
-              <span className="min-w-0 flex-1 truncate">{regexLabel(script.scriptName)}</span>
-              <button className="btn" onClick={() => edit(id)}>编辑</button>
-            </li>
-          ))}
-        </ul>
-      )}
+      {associations.length > 0 && <>
+        <h3 className="text-xs font-medium">关联执行顺序</h3>
+        <RegexAssociationOrder library={library} associations={associations} />
+      </>}
+      {rows.length > 0 && <>
+        <h3 className="text-xs font-medium">最终导出顺序</h3>
+        <RegexExportOrder rows={rows} onEdit={edit} />
+      </>}
       {open && <AssociationDialog card={card} library={library} close={() => setOpen(false)}
-        save={(ids, copies) => { save(ids, copies); setOpen(false); }} />}
+        save={(next, copies) => { save(next, copies); setOpen(false); }} />}
     </section>
   );
 }
@@ -57,25 +56,29 @@ function AssociationDialog({ card, library, close, save }: {
   card: CharacterCard;
   library: RegexLibrary;
   close(): void;
-  save(ids: string[], copies: RegexResource[]): void;
+  save(associations: RegexAssociation[], copies: RegexResource[]): void;
 }) {
-  const [ids, setIds] = useState(card.regexIds ?? []);
+  const [associations, setAssociations] = useState(cardRegexAssociations(card) ?? []);
   const [copies, setCopies] = useState<RegexResource[]>([]);
   const draft = { ...library, entries: [...library.entries, ...copies] };
+  const { rows } = packageCharacterRegex(card, draft, { mode: "associated", associations });
   return (
     <WorldBookDialog title="管理角色卡正则" close={close} wide>
       <div className="space-y-3">
-        <p className="text-xs text-muted">勾选共享资源，或创建独立副本。加入整组会按组内顺序关联各脚本，可在本卡内重新排序。</p>
-        <RegexPicker library={draft} ids={ids} onChange={setIds} onCopy={(sources) => {
+        <p className="text-xs text-muted">动态引用会同步组成员和顺序。展开后按当前顺序逐条共享。独立副本可单独编辑。同一脚本按首次出现的位置封装。</p>
+        <RegexAssociationPicker library={draft} associations={associations} onChange={setAssociations} onCopy={(sources) => {
           const created = orderedRegexResources(draft, sources).map(copyRegexResource);
           setCopies([...copies, ...created]);
-          setIds([...ids, ...created.map(({ id }) => id)]);
+          setAssociations([...associations, ...created.map(({ id }): RegexAssociation => ({ kind: "script", id, copied: true }))]);
         }} />
-        <RegexOrder ids={ids} library={draft} onChange={setIds} />
+        <h3 className="text-xs font-medium" aria-live="polite">最终导出顺序 · {rows.length} 条</h3>
+        <RegexExportOrder rows={rows} />
         <div className="flex justify-end gap-2">
           <button className="btn" onClick={close}>取消</button>
           <button className="btn btn-primary" onClick={() =>
-            save(ids, copies.filter(({ id }) => ids.includes(id)))}>保存关联</button>
+            save(associations, copies.filter(({ id }) => associations.some((ref) => ref.kind === "script" && ref.id === id)))}>
+            保存关联
+          </button>
         </div>
       </div>
     </WorldBookDialog>

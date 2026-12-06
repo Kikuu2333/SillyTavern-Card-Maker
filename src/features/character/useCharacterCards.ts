@@ -5,6 +5,7 @@ import {
 } from "../../types/character";
 import { loadWorkspace, updateWorkspace } from "../../storage/workspace";
 import { genId } from "../../utils/id";
+import { normalizeRegexAssociations } from "../regex/characterRegex";
 
 export type CharacterStatus = "designing" | "modified";
 
@@ -19,8 +20,8 @@ function normalize(input: unknown): CharacterCard {
     id: typeof obj.id === "string" && obj.id ? obj.id : genId(),
     embeddedWorldBookId: typeof obj.embeddedWorldBookId === "string" ? obj.embeddedWorldBookId : undefined,
     embeddedRegexSourceCardId: typeof obj.embeddedRegexSourceCardId === "string" ? obj.embeddedRegexSourceCardId : undefined,
-    regexIds: Array.isArray(obj.regexIds)
-      ? [...new Set(obj.regexIds.filter((id): id is string => typeof id === "string" && !!id))] : undefined,
+    regexAssociations: normalizeRegexAssociations(obj.regexAssociations, obj.regexIds),
+    regexIds: undefined,
     embeddedRegexIds: Array.isArray(obj.embeddedRegexIds)
       ? obj.embeddedRegexIds.map((id) => typeof id === "string" && id ? id : null) : undefined,
     tags: Array.isArray(obj.tags) ? (obj.tags as unknown[]).map(String) : [],

@@ -8,6 +8,7 @@ import { useCharacterCtx } from "../features/character/characterContext";
 import { FolderActions, formatFolderPath, type FolderAction } from "../features/worldbook/WorldBookDialog";
 import { addFolder, deleteFolder, indexWorldBook, moveEntries, moveFolder, renameFolder, reorderEntry, reorderFolder } from "../features/worldbook/folders";
 import { RegexGroups } from "../features/regex/RegexGroups";
+import { cardRegexAssociations, regexImpactCardNames } from "../features/regex/characterRegex";
 import { regexLabel } from "../features/regex/RegexPicker";
 import { useRegexLibrary } from "../features/regex/regexContext";
 import {
@@ -46,11 +47,13 @@ export default function RegexPage({ requestedId, onSelect }: { requestedId?: str
 
   if (!ready) return <p className="p-4 text-sm text-muted">正在读取正则资源库…</p>;
 
-  const impact = (ids: ReadonlySet<string>) => {
-    const affectedCards = (cards ?? []).filter((card) => card.regexIds?.some((id) => ids.has(id)));
-    const affectedGroups = library.groups.filter((group) => group.scriptIds.some((id) => ids.has(id)));
+  const impact = (ids: ReadonlySet<string>, changedGroupIds: ReadonlySet<string> = new Set()) => {
+    const affectedGroups = library.groups.filter((group) => changedGroupIds.has(group.id) || group.scriptIds.some((id) => ids.has(id)));
+    const groupIds = new Set([...changedGroupIds, ...affectedGroups.map(({ id }) => id)]);
+    const affectedCards = (cards ?? []).filter((card) => cardRegexAssociations(card)?.some((ref) =>
+      (ref.kind === "group" ? groupIds : ids).has(ref.id)));
     return [
-      affectedCards.length > 0 && "角色卡 " + affectedCards.map((card) => card.name || "未命名角色").join("、") + "。",
+      affectedCards.length > 0 && "角色卡 " + regexImpactCardNames(affectedCards) + "。",
       affectedGroups.length > 0 && "正则组 " + affectedGroups.map((group) => group.name).join("、") + "。",
     ].filter(Boolean).join(" ");
   };
@@ -169,8 +172,14 @@ export default function RegexPage({ requestedId, onSelect }: { requestedId?: str
           if (!file) return;
           const backup = readRegexLibraryBackup(file.text);
           const collisions = new Set(backup.entries.map(({ id }) => id));
-          const affects = impact(collisions);
-          if (!window.confirm("恢复正则库备份时，同一资源 ID 的内容将使用备份版本。" + affects)) return;
+          const currentGroups = new Map(library.groups.map((group) => [group.id, group]));
+          const changedGroups = backup.groups.filter(({ id, name, scriptIds }) => {
+            const before = currentGroups.get(id);
+            return !before || name !== before.name || scriptIds.length !== before.scriptIds.length ||
+              scriptIds.some((scriptId, index) => scriptId !== before.scriptIds[index]);
+          });
+          const affects = impact(collisions, new Set(changedGroups.map(({ id }) => id)));
+          if (!window.confirm("恢复正则库备份时，同一 ID 的脚本和组将使用备份版本。" + affects)) return;
           updateLibrary((current) => mergeRegexLibrary(current, backup));
           setNotice("已恢复 " + backup.entries.length + " 条正则及其分组和文件夹。");
         })}>恢复备份</button>

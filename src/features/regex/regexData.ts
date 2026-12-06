@@ -131,13 +131,16 @@ export function orderedRegexResources(library: RegexLibrary, ids: Iterable<strin
   });
 }
 
-export function reorderIds(ids: string[], id: string, delta: -1 | 1): string[] {
-  const from = ids.indexOf(id);
+export function reorderItems<T>(items: T[], from: number, delta: -1 | 1): T[] {
   const to = from + delta;
-  if (from < 0 || to < 0 || to >= ids.length) return ids;
-  const next = [...ids];
+  if (from < 0 || from >= items.length || to < 0 || to >= items.length) return items;
+  const next = [...items];
   [next[from], next[to]] = [next[to], next[from]];
   return next;
+}
+
+export function reorderIds(ids: string[], id: string, delta: -1 | 1): string[] {
+  return reorderItems(ids, ids.indexOf(id), delta);
 }
 
 export function matchesRegexSearch(entry: RegexResource, query: string): boolean {

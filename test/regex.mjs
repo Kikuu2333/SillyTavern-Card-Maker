@@ -9,13 +9,18 @@ import { readRegexJson, regexJson } from "./tmp-regex-regex.mjs";
 import { compileRegex, testRegex } from "./tmp-regex-regexTestEngine.mjs";
 import { addFolder, moveEntries, moveFolder, indexWorldBook } from "./tmp-regex-folders.mjs";
 import { writeBatchFiles } from "./tmp-regex-batchExport.mjs";
-import { packageCharacterRegex, prepareEditableCharacterRegex } from "./tmp-regex-characterRegex.mjs";
+import {
+  cardRegexAssociations, cardsReferencingRegexGroups, defaultRegexPackaging, normalizeRegexAssociations,
+  packageCharacterRegex, prepareEditableCharacterRegex, resolveRegexAssociations,
+} from "./tmp-regex-characterRegex.mjs";
 import {
   copyRegexResource, createRegexResource, defaultTestOptions, mergeRegexLibrary, normalizeRegexLibrary,
   orderedRegexResources, readRegexLibraryBackup, regexBatchFiles, regexLibraryBackup,
   removeRegexResources, reorderIds, updateRegexResource,
 } from "./tmp-regex-regexData.mjs";
 
+const scriptRef = (id) => ({ kind: "script", id });
+const groupRef = (id) => ({ kind: "group", id });
 const blank = { entries: [], folders: [], groups: [] };
 const script = {
   id: "client-id", scriptName: "合成脚本", findRegex: "/(?<key> X+)(!)?/g", replaceString: "${{match}}:$<key>:$2",
@@ -123,23 +128,23 @@ test("来源去重、跨卡共享、独立副本、旧卡补提取及失效回�
   const existing = createRegexResource(script);
   const extracted = prepareEditableCharacterRegex(source, { ...blank, entries: [existing] });
   assert.equal(extracted.count, 1);
-  const [id] = extracted.card.regexIds;
+  const [{ id }] = extracted.card.regexAssociations;
   assert.notEqual(existing.id, id);
   assert.equal(prepareEditableCharacterRegex(extracted.card, extracted.library).count, 0);
   const copy = copyRegexResource(extracted.library.entries[1]);
   const library = updateRegexResource({ ...extracted.library, entries: [...extracted.library.entries, copy] }, id,
     { replaceString: "编辑版", scriptName: "同名" });
   const second = { ...originalCard(), extensions: {}, regexIds: [id, copy.id] };
-  const merge = packageCharacterRegex(extracted.card, library, { mode: "merge", ids: [id, id, existing.id] });
+  const merge = packageCharacterRegex(extracted.card, library, { mode: "merge", associations: [scriptRef(id), scriptRef(id), scriptRef(existing.id)] });
   assert.deepEqual(merge.value.map(({ replaceString }) => replaceString), ["编辑版", script.replaceString]);
   assert.equal(new Set(merge.value.map(({ id: scriptId }) => scriptId)).size, 2);
   assert.deepEqual(packageCharacterRegex(second, library).value.map(({ replaceString }) => replaceString),
     ["编辑版", script.replaceString]);
   const duplicateCard = { ...extracted.card, id: "copy-of-card", embeddedRegexSourceCardId: extracted.card.id };
   assert.deepEqual(packageCharacterRegex(duplicateCard, library).value.map(({ replaceString }) => replaceString), ["编辑版"]);
-  assert.equal(packageCharacterRegex(extracted.card, library, { mode: "keep", ids: [id] }).value[0].replaceString, script.replaceString);
-  assert.equal(packageCharacterRegex(extracted.card, library, { mode: "omit", ids: [id] }).value, undefined);
-  assert.deepEqual(packageCharacterRegex({ ...extracted.card, regexIds: [] }, library).value, []);
+  assert.equal(packageCharacterRegex(extracted.card, library, { mode: "keep", associations: [scriptRef(id)] }).value[0].replaceString, script.replaceString);
+  assert.equal(packageCharacterRegex(extracted.card, library, { mode: "omit", associations: [scriptRef(id)] }).value, undefined);
+  assert.deepEqual(packageCharacterRegex({ ...extracted.card, regexAssociations: [] }, library).value, []);
   const deleted = removeRegexResources(library, new Set([id]));
   assert.deepEqual(packageCharacterRegex(extracted.card, deleted).value, [script]);
   const reExtracted = prepareEditableCharacterRegex(extracted.card, deleted);
@@ -152,15 +157,92 @@ test("原内嵌顺序、未知条目与卡内重排序保留", () => {
   source.extensions.regex_scripts = [script, { opaque: true }, { ...script, id: "b", scriptName: "末条" }];
   const { card, library } = prepareEditableCharacterRegex(source, blank);
   assert.deepEqual(packageCharacterRegex(card, library).value, source.extensions.regex_scripts);
-  const reordered = { ...card, regexIds: [...card.regexIds].reverse() };
+  const reordered = { ...card, regexAssociations: [...card.regexAssociations].reverse() };
   assert.deepEqual(packageCharacterRegex(reordered, library).value.filter((item) => item.id).map((item) => item.id), ["b", script.id]);
-  assert.deepEqual(packageCharacterRegex(reordered, library, { mode: "replace", ids: reordered.regexIds }).value.map(({ id }) => id),
+  assert.deepEqual(packageCharacterRegex(reordered, library, { mode: "replace", associations: reordered.regexAssociations }).value.map(({ id }) => id),
     ["b", script.id]);
+});
+
+test("动态组随库更新，逐条共享和独立副本保留各自的关联语义", () => {
+  const a = createRegexResource(script);
+  const b = createRegexResource(script);
+  const c = createRegexResource({ ...script, scriptName: "新成员" });
+  const copy = copyRegexResource(a);
+  const first = { id: "group-a", name: "组甲", scriptIds: [a.id] };
+  const second = { id: "group-b", name: "组乙", scriptIds: [a.id, b.id] };
+  const library = { ...blank, entries: [a, b, c, copy], groups: [first, second] };
+  const base = { ...originalCard(), extensions: {} };
+  const dynamic = { ...base, regexAssociations: [groupRef(first.id)] };
+  const shared = { ...base, id: "shared", regexAssociations: first.scriptIds.map(scriptRef) };
+  const independent = { ...base, id: "independent", regexAssociations: [{ ...scriptRef(copy.id), copied: true }] };
+  const mixed = {
+    ...base, id: "mixed", regexAssociations: [
+      groupRef(first.id), scriptRef(b.id), groupRef(second.id), scriptRef(a.id),
+    ],
+  };
+  const cards = [dynamic, shared, independent, mixed];
+  assert.deepEqual(cardsReferencingRegexGroups(cards, new Set([first.id])), [dynamic, mixed]);
+  const ids = (card, lib) => packageCharacterRegex(card, lib).rows.map(({ resourceId }) => resourceId);
+  assert.deepEqual(ids(mixed, library), [a.id, b.id]); // Identical names and script contents still represent two resources.
+  const format = { container: "json", version: "v2" };
+  const previousOutput = prepareCharacterExport(dynamic, [], "keep", format, undefined, packageCharacterRegex(dynamic, library));
+
+  let updated = { ...library, groups: [{ ...first, name: "新组名", scriptIds: [a.id, c.id] }, second] };
+  assert.deepEqual(ids(dynamic, updated), [a.id, c.id]);
+  assert.deepEqual(ids(mixed, updated), [a.id, c.id, b.id]);
+  assert.deepEqual(ids(shared, updated), [a.id]);
+  updated = { ...updated, groups: [{ ...updated.groups[0], scriptIds: [c.id, a.id] }, second] };
+  assert.deepEqual(ids(dynamic, updated), [c.id, a.id]);
+  assert.deepEqual(ids(mixed, updated), [c.id, a.id, b.id]);
+  const scriptFirst = { ...mixed, regexAssociations: [scriptRef(a.id), ...mixed.regexAssociations.slice(0, -1)] };
+  assert.deepEqual(ids(scriptFirst, updated), [a.id, c.id, b.id]);
+
+  updated = updateRegexResource(updated, a.id, { scriptName: "已更名", replaceString: "新正文", disabled: true });
+  const edited = packageCharacterRegex(dynamic, updated);
+  assert.equal(edited.rows[1].name, "已更名");
+  assert.equal(edited.rows[1].disabled, true);
+  assert.equal(edited.value[1].replaceString, "新正文");
+  assert.equal(packageCharacterRegex(shared, updated).value[0].replaceString, "新正文");
+  assert.equal(packageCharacterRegex(independent, updated).value[0].replaceString, script.replaceString);
+  updated = updateRegexResource(updated, copy.id, { replaceString: "副本正文" });
+  assert.equal(packageCharacterRegex(shared, updated).value[0].replaceString, "新正文");
+  assert.deepEqual(JSON.parse(previousOutput.json).data.extensions.regex_scripts, [script]);
+
+  updated = { ...updated, groups: [{ ...updated.groups[0], scriptIds: [c.id] }, second] };
+  assert.deepEqual(ids(dynamic, updated), [c.id]);
+  assert.deepEqual(ids(mixed, updated), [c.id, b.id, a.id]);
+  assert.deepEqual(ids(shared, updated), [a.id]);
+  updated = removeRegexResources({ ...updated, groups: [second] }, new Set([b.id]));
+  assert.deepEqual([...resolveRegexAssociations(updated, mixed.regexAssociations)], [[b.id, undefined], [a.id, updated.entries[0]]]);
+  assert.deepEqual(ids(mixed, updated), [a.id]);
+  assert.deepEqual(ids(dynamic, updated), []);
+});
+
+test("旧 regexIds 保持逐条顺序，明确空队列与未设置队列分别迁移", () => {
+  const a = createRegexResource(script);
+  const b = createRegexResource({ ...script, replaceString: "第二条" });
+  const library = { ...blank, entries: [a, b], groups: [{ id: b.id, name: "与脚本同 ID", scriptIds: [b.id, a.id] }] };
+  const old = { ...originalCard(), extensions: {}, regexIds: [b.id, a.id, b.id, "", null] };
+  const normalized = normalizeRegexAssociations(undefined, old.regexIds);
+  assert.deepEqual(normalized, [scriptRef(b.id), scriptRef(a.id)]);
+  const migrated = { ...old, regexIds: undefined, regexAssociations: normalized };
+  assert.deepEqual(cardRegexAssociations(old), normalized);
+  assert.deepEqual(packageCharacterRegex(old, library), packageCharacterRegex(migrated, library));
+  assert.deepEqual(packageCharacterRegex(migrated, library).rows.map(({ resourceId }) => resourceId), [b.id, a.id]);
+  assert.deepEqual(normalizeRegexAssociations([groupRef(b.id), scriptRef(b.id), { kind: "bad", id: a.id }], old.regexIds),
+    [groupRef(b.id), scriptRef(b.id)]);
+  assert.equal(normalizeRegexAssociations(undefined, undefined), undefined);
+  assert.deepEqual(normalizeRegexAssociations([], old.regexIds), []);
+  assert.equal(defaultRegexPackaging(originalCard()).mode, "keep");
+  assert.equal(defaultRegexPackaging({ ...originalCard(), regexIds: [] }).mode, "associated");
 });
 
 test("五种卡文件、原封面和同一套正则封装，包含未知扩展与世界书", async () => {
   const { card, library } = prepareEditableCharacterRegex(originalCard(), blank);
-  const updated = updateRegexResource(library, card.regexIds[0], { replaceString: "<b>合成</b>" });
+  const sourceId = card.embeddedRegexIds[0];
+  const group = { id: "export-group", name: "封装组", scriptIds: [sourceId] };
+  card.regexAssociations = [groupRef(group.id), scriptRef(sourceId)];
+  const updated = updateRegexResource({ ...library, groups: [group] }, sourceId, { replaceString: "<b>合成</b>" });
   const png = Uint8Array.from(Buffer.from("iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR4nGOob2j8DwAFggKAYNFd7wAAAABJRU5ErkJggg==", "base64"));
   for (const [container, version] of [["json", "v2"], ["json", "v3"], ["png", "v2"], ["png", "v3"], ["png", "dual"]]) {
     const format = { container, version };
@@ -172,7 +254,7 @@ test("五种卡文件、原封面和同一套正则封装，包含未知扩展�
       assert.deepEqual(value.data.extensions.regex_scripts, [{ ...script, replaceString: "<b>合成</b>" }]);
       assert.deepEqual(value.data.extensions.otherExtension, { x: true });
       assert.deepEqual(value.data.character_book, baseline.data.character_book);
-      for (const internal of ["regexIds", "embeddedRegexIds", "samples", "folderId", "apiProfiles", "chatSessions", "workspaces"]) {
+      for (const internal of ["regexIds", "regexAssociations", "embeddedRegexIds", "samples", "folderId", "apiProfiles", "chatSessions", "workspaces"]) {
         assert.equal(Object.hasOwn(value.data, internal), false);
         assert.equal(Object.hasOwn(value.data.extensions.regex_scripts[0], internal), false);
       }
@@ -185,11 +267,15 @@ test("五种卡文件、原封面和同一套正则封装，包含未知扩展�
       assert.equal(imported.count, 1);
     }
   }
-  const files = characterBatchFiles(card, [], { mode: "keep", ids: new Set() }, [{ container: "json", version: "v3" }],
-    packageCharacterRegex(card, updated));
-  assert.equal(JSON.parse((await files[0].contents()).data).data.extensions.regex_scripts[0].replaceString, "<b>合成</b>");
+  const jsonFormats = [{ container: "json", version: "v2" }, { container: "json", version: "v3" }];
+  const packaged = packageCharacterRegex(card, updated);
+  const files = characterBatchFiles(card, [], { mode: "keep", ids: new Set() }, jsonFormats, packaged);
+  for (const [index, format] of jsonFormats.entries()) {
+    const single = prepareCharacterExport(card, [], "keep", format, undefined, packaged);
+    assert.equal((await files[index].contents()).data, single.json);
+  }
   const omitted = prepareCharacterExport(card, [], "keep", { container: "json", version: "v2" }, undefined,
-    packageCharacterRegex(card, updated, { mode: "omit", ids: [] }));
+    packageCharacterRegex(card, updated, { mode: "omit", associations: [] }));
   assert.equal(JSON.parse(omitted.json).data.extensions.regex_scripts, undefined);
   assert.deepEqual(card.extensions.regex_scripts, [script]);
 });

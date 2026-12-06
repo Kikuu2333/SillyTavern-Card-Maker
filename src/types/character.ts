@@ -1,4 +1,5 @@
 import { genId } from "../utils/id";
+import type { RegexAssociation } from "./regex";
 
 /**
  * 程序内部的角色卡模型（表单可直接编辑的形态）。
@@ -34,7 +35,9 @@ export interface CharacterCard {
   coverId?: string;
   /** 工作区中从本卡原内嵌书提取的可编辑版本。 */
   embeddedWorldBookId?: string;
-  /** 本卡实际封装顺序。原内嵌脚本到资源的对应关系保留在 embeddedRegexIds。 */
+  /** 本卡的封装队列。组按解析时的成员展开。 */
+  regexAssociations?: RegexAssociation[];
+  /** 旧工作区中的逐条脚本队列，加载时迁移。 */
   regexIds?: string[];
   embeddedRegexIds?: (string | null)[];
   embeddedRegexSourceCardId?: string;
