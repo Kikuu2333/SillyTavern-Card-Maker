@@ -3,6 +3,7 @@ import { REGEX_PLACEMENTS } from "../../sillytavern/regex";
 import type { RegexResource, RegexSample, RegexTestOptions, RegexTestResult } from "../../types/regex";
 import { genId } from "../../utils/id";
 import { defaultTestOptions } from "./regexData";
+import { sampleResult } from "./regexAiOperations";
 import { runRegexTest } from "./runRegexTest";
 
 export function RegexTester({ resource, onSamples }: {
@@ -18,7 +19,7 @@ export function RegexTester({ resource, onSamples }: {
   const [macroText, setMacroText] = useState("{}");
   const [timeout, setTimeoutText] = useState("1500");
   const [error, setError] = useState("");
-  const [result, setResult] = useState<{ value: RegexTestResult; input: string; expected: string | null }>();
+  const [result, setResult] = useState<{ value: RegexTestResult; input: string; expected: RegexSample }>();
   const [busy, setBusy] = useState(false);
   const pending = useRef<AbortController | null>(null);
   useEffect(() => () => pending.current?.abort(), []);
@@ -50,7 +51,9 @@ export function RegexTester({ resource, onSamples }: {
   async function run() {
     const controller = new AbortController();
     pending.current = controller;
-    const expectedOutput = hasExpected ? expected : null;
+    const selected = resource.samples.find(({ id }) => id === sampleId);
+    const expectedOutput = { ...selected, id: sampleId, name: sampleName, input,
+      expected: hasExpected ? expected : null, options };
     setBusy(true);
     setError("");
     setResult(undefined);
@@ -70,6 +73,7 @@ export function RegexTester({ resource, onSamples }: {
   function saveSample() {
     try {
       const sample = {
+        ...resource.samples.find(({ id }) => id === sampleId),
         id: sampleId || genId(),
         name: sampleName.trim() || "测试样本 " + (resource.samples.length + 1),
         input, expected: hasExpected ? expected : null, options: readOptions(),
@@ -169,7 +173,7 @@ export function RegexTester({ resource, onSamples }: {
   );
 }
 
-function RegexTestReport({ result, input, expected }: { result: RegexTestResult; input: string; expected: string | null }) {
+function RegexTestReport({ result, input, expected }: { result: RegexTestResult; input: string; expected: RegexSample }) {
   const [page, setPage] = useState(0);
   const pageSize = 50;
   const count = result.matches.length;
@@ -177,7 +181,8 @@ function RegexTestReport({ result, input, expected }: { result: RegexTestResult;
     <div className="space-y-3" aria-live="polite">
       <p className="text-sm font-medium">
         {result.skipped ?? (count > 0 ? "匹配成功，共 " + count + " 次。" : "无匹配。")}
-        {expected !== null && (result.output === expected ? " 与预期输出一致。" : " 与预期输出不同。")}
+        {(expected.expected !== null || expected.expectedMatches !== undefined || expected.expectedNamed !== undefined) &&
+          " " + (sampleResult(expected, result) === "通过" ? "与预期输出一致。" : "与预期输出不同或脚本未执行。")}
       </p>
       {result.unresolvedMacros.length > 0 && <p className="text-xs text-muted">
         未提供模拟值的宏：{result.unresolvedMacros.join("、")}。

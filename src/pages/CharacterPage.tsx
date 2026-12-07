@@ -34,9 +34,10 @@ const STATUS_LABEL = {
   modified: "已修改",
 } as const;
 
-export default function CharacterPage({ onEditWorldBook, onEditRegex }: {
+export default function CharacterPage({ onEditWorldBook, onEditRegex, onTestRegex }: {
   onEditWorldBook(id: string): void;
   onEditRegex(id: string): void;
+  onTestRegex(id: string): void;
 }) {
   const {
     cards,
@@ -342,7 +343,7 @@ export default function CharacterPage({ onEditWorldBook, onEditRegex }: {
             )}
           </section>
           <CardRegexAssociations key={card.id} card={card} library={library} ready={regexReady}
-            edit={onEditRegex}
+            edit={onEditRegex} test={() => onTestRegex(card.id)}
             extract={() => {
               const { regexCount } = saveWithSource(card, false, undefined, true);
               if (regexCount) setNotice("已提取并关联 " + regexCount + " 条正则。");

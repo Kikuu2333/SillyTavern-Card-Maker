@@ -17,7 +17,9 @@
     "test:batch-export": "esbuild src/sillytavern/character.ts src/sillytavern/characterExport.ts src/sillytavern/worldbook.ts src/utils/pngcard.ts src/features/worldbook/worldbookData.ts src/features/character/embeddedWorldBook.ts src/features/character/characterBatchFiles.ts src/utils/batchExport.ts --bundle --platform=node --format=esm --outdir=test --entry-names=tmp-batch-[name] --out-extension:.js=.mjs && node --test test/batch-export.mjs",
     "test:regex": "esbuild src/sillytavern/regex.ts src/sillytavern/character.ts src/sillytavern/characterExport.ts src/features/regex/regexData.ts src/features/regex/characterRegex.ts src/features/regex/regexTestEngine.ts src/features/worldbook/folders.ts src/features/character/characterBatchFiles.ts src/storage/workspace.ts src/utils/pngcard.ts src/utils/batchExport.ts --bundle --platform=node --format=esm --outdir=test --entry-names=tmp-regex-[name] --out-extension:.js=.mjs && node --test test/regex.mjs",
     "test:regex-browser": "node test/run-browser.mjs regex",
-    "test:worldbook-ai": "esbuild src/features/worldbook/aiOperations.ts src/features/worldbook/undoAiOperations.ts src/ai/authoringContext.ts src/ai/prompts.ts src/features/worldbook/folders.ts src/sillytavern/worldbook.ts --bundle --platform=node --format=esm --outdir=test --entry-names=tmp-book-ai-[name] --out-extension:.js=.mjs && node --test test/worldbook-ai.mjs"
+    "test:worldbook-ai": "esbuild src/features/worldbook/aiOperations.ts src/features/worldbook/undoAiOperations.ts src/ai/authoringContext.ts src/ai/prompts.ts src/features/worldbook/folders.ts src/sillytavern/worldbook.ts --bundle --platform=node --format=esm --outdir=test --entry-names=tmp-book-ai-[name] --out-extension:.js=.mjs && node --test test/worldbook-ai.mjs",
+    "test:regex-workbench": "esbuild src/features/regex/workbenchData.ts src/features/regex/workbenchEngine.ts src/features/regex/regexAiOperations.ts src/features/regex/regexTestEngine.ts src/features/regex/characterRegex.ts --bundle --platform=node --format=esm --outdir=test --entry-names=tmp-workbench-[name] --out-extension:.js=.mjs && node --test test/regex-workbench.mjs",
+    "test:regex-workbench-browser": "node test/run-browser.mjs workbench"
   },
   "dependencies": {
     "@tailwindcss/vite": "^4.3.3",
@@ -26,12 +28,15 @@
     "@tauri-apps/plugin-fs": "^2.5.1",
     "@tauri-apps/plugin-http": "^2.5.9",
     "@tauri-apps/plugin-opener": "^2",
+    "dompurify": "3.5.1",
+    "markdown-it": "15.0.3",
     "react": "^19.1.0",
     "react-dom": "^19.1.0",
     "tailwindcss": "^4.3.3"
   },
   "devDependencies": {
     "@tauri-apps/cli": "^2",
+    "@types/markdown-it": "14.2.0",
     "@types/react": "^19.1.8",
     "@types/react-dom": "^19.1.6",
     "@vitejs/plugin-react": "^4.6.0",

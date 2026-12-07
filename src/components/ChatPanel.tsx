@@ -17,6 +17,7 @@ import { classifyRequestMessages, createAttachmentMessage } from "../features/ch
 import { useAuthoringSources } from "../features/chat/useAuthoringSources";
 import { normalizeWorldBookReferences, type ReferenceMode } from "../features/chat/worldBookReferences";
 import { buildAuthoringContext, worldBookInventory } from "../ai/authoringContext";
+import type { ContextPart } from "../ai/contextBudget";
 import { prepareChatRequest } from "../ai/chat";
 import { ApiUsageDetails, ContextBudgetDetails } from "./ContextBudgetDetails";
 import { WorldBookReferencePicker } from "./WorldBookReferencePicker";
@@ -96,10 +97,18 @@ export default function ChatPanel({
   page,
   onOpenSettings,
   controller,
+  extraContext,
+  requestAction,
+  awaitingReview,
+  extraUndo,
 }: {
   page: PageMeta;
   onOpenSettings: () => void;
   controller?: ChatPanelController;
+  extraContext?: () => ContextPart[];
+  requestAction?: string;
+  awaitingReview?: boolean;
+  extraUndo?: { depth: number; fn(): void };
 }) {
   const feature = page.id as FeatureKey;
   const {
@@ -166,7 +175,7 @@ export default function ChatPanel({
   const [authoringOpen, setAuthoringOpen] = useState(false);
   const [worldBookModes, setWorldBookModes] = useState(() => new Map<string, "chat" | "modify">());
   const editingBook = feature === "worldbook" ? activeBook : null;
-  const awaitingPlan = feature === "worldbook" && Boolean(worldbookCtx.aiReview && !worldbookCtx.aiReview.applied);
+  const awaitingPlan = awaitingReview || feature === "worldbook" && Boolean(worldbookCtx.aiReview && !worldbookCtx.aiReview.applied);
   const sendMode = (editingBook ? worldBookModes.get(editingBook.id) : undefined)
     ?? (controller?.phase === "ready" ? "modify" : "chat");
   const authoring = normalizeWorldBookAuthoring(editingBook ? settings.worldBookAuthoring?.[editingBook.id] : undefined);
@@ -199,14 +208,14 @@ export default function ChatPanel({
 
   const expandThinkingDefault = settings.expandThinking !== false;
 
-  const undo =
+  const undo = extraUndo ?? (
     feature === "character"
       ? { depth: characterCtx.undoDepth, fn: characterCtx.undoLastAi }
       : feature === "worldbook"
         ? { depth: worldbookCtx.undoDepth, fn: worldbookCtx.undoLastAi }
         : feature === "preset"
           ? { depth: presetCtx.undoDepth, fn: presetCtx.undoLastAi }
-          : null;
+          : null);
 
   let selectedValue = activeProfileId(feature) ?? "";
   if (selectedValue && !selectedValue.includes("::")) {
@@ -310,8 +319,9 @@ export default function ChatPanel({
       { category: "system" as const, text: controller?.systemFor(mode) ?? getBasePrompt(customPrompts, feature) },
       ...(editable ? [worldBookInventory(editable)] : []),
       ...buildAuthoringContext(sources, { manual: references, editable, editableBodies: authoring.bodies }),
+      ...(extraContext?.() ?? []),
     ];
-  }, [controller, customPrompts, feature, sources, references, editingBook, authoring.bodies]);
+  }, [controller, customPrompts, feature, sources, references, editingBook, authoring.bodies, extraContext]);
 
   const applyStructured = (raw: string, mode: "generate" | "modify"): FinalizeResult => {
     if (!controller) return { message: raw };
@@ -371,7 +381,7 @@ export default function ChatPanel({
     if (!checkWorkspace()) return;
     const sel = resolveSelection();
     if (!sel) return flashNotice("请先在顶部选择模型。");
-    const items = editingBook ? buildItems() : [];
+    const items = editingBook || feature === "regex" ? buildItems() : [];
     if (!messages.length && !items.length)
       return flashNotice("先输入创作要求，或与 AI 讨论设定。");
     if (feature === "worldbook" && !editingBook) return flashNotice("请先新建世界书。");
@@ -639,7 +649,7 @@ export default function ChatPanel({
             {streaming ? (
               <span className="text-accent">生成中…</span>
             ) : (
-              <>{feature === "worldbook" ? (awaitingPlan ? "待确认" : sendMode === "modify" ? "增量创作" : "讨论")
+              <>{feature === "regex" ? (awaitingReview ? "待确认" : "讨论与创作") : feature === "worldbook" ? (awaitingPlan ? "待确认" : sendMode === "modify" ? "增量创作" : "讨论")
                 : controller?.phase === "ready" ? "已生成 · 聊天即修改" : "设计中"}</>
             )}
           </span>
@@ -1280,7 +1290,7 @@ export default function ChatPanel({
             </button>
             {controller && (
               <button className="btn" onClick={doGenerate} disabled={streaming || awaitingPlan}>
-                {feature === "worldbook" ? "生成操作计划" : controller.phase === "ready" ? "重新生成全部" : "正式生成"}
+                {requestAction ?? (feature === "worldbook" ? "生成操作计划" : controller.phase === "ready" ? "重新生成全部" : "正式生成")}
               </button>
             )}
             <button

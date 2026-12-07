@@ -3,6 +3,7 @@ import { REGEX_PLACEMENTS } from "../../sillytavern/regex";
 import type { RegexResource, RegexScript, RegexSample } from "../../types/regex";
 import { compileRegex, depthConfigurationError } from "./regexTestEngine";
 import { RegexTextEditor } from "./RegexTextEditor";
+import type { RegexAiSelection } from "./regexAiOperations";
 import { RegexTester } from "./RegexTester";
 
 const switches = [
@@ -10,13 +11,31 @@ const switches = [
   ["runOnEdit", "编辑消息时执行"],
 ] as const;
 
-export default function RegexEditor({ resource, impact, onChange, onSamples }: {
+export default function RegexEditor({ resource, impact, onChange, onSamples, onPrecision }: {
   resource: RegexResource;
   impact: string;
   onChange(patch: Partial<RegexScript>): void;
   onSamples(samples: RegexSample[]): void;
+  onPrecision?(selection: RegexAiSelection): void;
 }) {
   const { script } = resource;
+  const selection = (field: RegexAiSelection["field"], start: number, end: number) => {
+    if (!onPrecision || end <= start) return;
+    const raw = script[field];
+    // Textarea selection offsets use LF even when the imported resource retained CRLF.
+    if (raw.includes("\r\n")) {
+      let removed = 0, rawStart = start, rawEnd = end;
+      for (let index = raw.indexOf("\r\n"); index !== -1; index = raw.indexOf("\r\n", index + 2)) {
+        const offset = index - removed++;
+        if (offset < start) rawStart++;
+        if (offset < end) rawEnd++;
+        if (offset >= end) break;
+      }
+      start = rawStart;
+      end = rawEnd;
+    }
+    onPrecision({ resourceId: resource.id, field, start, end, text: raw.slice(start, end) });
+  };
   const { findRegex, substituteRegex } = script;
   const validateExpression = ![1, 2].includes(Number(substituteRegex)) || !/\{\{[^{}]+\}\}/.test(findRegex);
   const syntaxError = useMemo(() => {
@@ -44,11 +63,11 @@ export default function RegexEditor({ resource, impact, onChange, onSamples }: {
         </label>
         {!script.scriptName.trim() && <p className="text-xs text-danger">SillyTavern 的独立导入需要脚本名称。</p>}
         <RegexTextEditor label="查找表达式" value={script.findRegex} rows={3}
-          onChange={(value) => onChange({ findRegex: value })} />
+          onChange={(value) => onChange({ findRegex: value })} onSelection={(start, end) => selection("findRegex", start, end)} />
         {syntaxError && <p className="text-xs text-danger" role="alert">{syntaxError}</p>}
         {!validateExpression && <p className="text-xs text-muted">在测试中填入模拟宏值后验证完整表达式。</p>}
         <RegexTextEditor label="替换内容" value={script.replaceString} rows={8}
-          onChange={(value) => onChange({ replaceString: value })} />
+          onChange={(value) => onChange({ replaceString: value })} onSelection={(start, end) => selection("replaceString", start, end)} />
         <label className="block">
           <span className="label">裁剪规则（每行一个字面字符串）</span>
           <textarea className="textarea font-mono" rows={3} value={script.trimStrings.join("\n")} spellCheck={false}

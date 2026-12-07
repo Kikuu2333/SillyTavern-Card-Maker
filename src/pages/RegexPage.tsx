@@ -7,6 +7,9 @@ import { genId } from "../utils/id";
 import { useCharacterCtx } from "../features/character/characterContext";
 import { FolderActions, formatFolderPath, type FolderAction } from "../features/worldbook/WorldBookDialog";
 import { addFolder, deleteFolder, indexWorldBook, moveEntries, moveFolder, renameFolder, reorderEntry, reorderFolder } from "../features/worldbook/folders";
+import type { RegexAiSelection } from "../features/regex/regexAiOperations";
+import type { useRegexWorkbench } from "../features/regex/useRegexWorkbench";
+import type { WorkbenchReference } from "../features/regex/RegexWorkbench";
 import { RegexGroups } from "../features/regex/RegexGroups";
 import { cardRegexAssociations, regexImpactCardNames } from "../features/regex/characterRegex";
 import { regexLabel } from "../features/regex/RegexPicker";
@@ -16,11 +19,23 @@ import {
   regexBatchFiles, regexLibraryBackup, removeRegexResources, reorderIds, updateRegexResource,
 } from "../features/regex/regexData";
 
+const Workbench = lazy(() => import("../features/regex/RegexWorkbench").then((module) => ({ default: module.RegexWorkbench })));
 const RegexEditor = lazy(() => import("../features/regex/RegexEditor"));
 const folderDragType = "application/x-stcm-regex-folder";
 const entryDragType = "application/x-stcm-regex-entry";
 
-export default function RegexPage({ requestedId, onSelect }: { requestedId?: string; onSelect(id?: string): void }) {
+export default function RegexPage({ requestedId, onSelect, work, workspaceView, active, setWorkspaceView, refer, onPrecision, aiOpen, toggleAi }: {
+  requestedId?: string;
+  onSelect(id?: string): void;
+  work: ReturnType<typeof useRegexWorkbench>;
+  workspaceView: boolean;
+  active: boolean;
+  setWorkspaceView(value: boolean): void;
+  refer(value: WorkbenchReference): void;
+  onPrecision(selection: RegexAiSelection): void;
+  aiOpen: boolean;
+  toggleAi(): void;
+}) {
   const { library, ready, error: saveError, updateLibrary } = useRegexLibrary();
   const { cards } = useCharacterCtx();
   const [folderId, setFolderId] = useState<FolderId>(null);
@@ -159,7 +174,10 @@ export default function RegexPage({ requestedId, onSelect }: { requestedId?: str
   return (
     <div className="flex h-full min-h-0 flex-col">
       <div className="flex flex-wrap items-center gap-2 border-b border-border bg-panel px-4 py-2">
-        <button className="btn btn-primary" onClick={() => addRegex()}>+ 新建正则</button>
+        <button className={"btn " + (workspaceView ? "" : "btn-primary")} onClick={() => setWorkspaceView(false)}>正则编辑</button>
+        <button className={"btn " + (workspaceView ? "btn-primary" : "")} onClick={() => setWorkspaceView(true)}>测试工作台</button>
+        <button className="btn" aria-expanded={aiOpen} onClick={toggleAi}>AI 创作</button>
+        <button className="btn" onClick={() => { addRegex(); setWorkspaceView(false); }}>+ 新建正则</button>
         <button className="btn" onClick={importRegex}>导入正则 JSON</button>
         <button className="btn" disabled={!actions.length} onClick={exportRegex}>导出正则 JSON</button>
         <button className="btn" disabled={!actions.length} onClick={() => setBatchOpen(true)}>批量导出文件</button>
@@ -184,9 +202,9 @@ export default function RegexPage({ requestedId, onSelect }: { requestedId?: str
           setNotice("已恢复 " + backup.entries.length + " 条正则及其分组和文件夹。");
         })}>恢复备份</button>
       </div>
-      {(error || saveError) && <p role="alert" className="border-b border-border px-4 py-2 text-xs text-danger">{error || saveError}</p>}
+      {(error || saveError || work.error) && <p role="alert" className="border-b border-border px-4 py-2 text-xs text-danger">{error || saveError || work.error}</p>}
       {notice && <p role="status" className="border-b border-border px-4 py-2 text-xs text-muted">{notice}</p>}
-      <div className="flex min-h-0 flex-1">
+      <div className={workspaceView ? "hidden" : "flex min-h-0 flex-1"}>
         <aside className="flex w-[32%] min-w-64 max-w-sm shrink-0 flex-col gap-3 overflow-y-auto border-r border-border bg-panel p-3">
           <input className="input" aria-label="搜索正则库" placeholder="搜索名称、表达式或替换内容"
             value={query} onChange={(event) => setQuery(event.target.value)} />
@@ -287,7 +305,7 @@ export default function RegexPage({ requestedId, onSelect }: { requestedId?: str
               <button className="btn" disabled={globalPosition >= library.entries.length - 1} onClick={() => changeGlobalOrder(1)}>执行顺序下移</button>
             </div>
             <Suspense fallback={<p className="text-sm text-muted">正在加载正则编辑器…</p>}>
-              <RegexEditor key={resource.id} resource={resource} impact={impact(new Set([resource.id]))}
+              <RegexEditor key={resource.id} resource={resource} impact={impact(new Set([resource.id]))} onPrecision={onPrecision}
                 onChange={(patch) => updateLibrary((current) => updateRegexResource(current, resource.id, patch), "debounce")}
                 onSamples={(samples) => updateLibrary((current) => ({
                   ...current,
@@ -297,6 +315,9 @@ export default function RegexPage({ requestedId, onSelect }: { requestedId?: str
           </> : <p className="text-sm text-muted">选择或新建正则以编辑和测试。</p>}
         </div>
       </div>
+      {work.ready && <Suspense fallback={workspaceView ? <p className="m-4 text-sm text-muted">正在加载测试工作台…</p> : null}>
+        <Workbench work={work} library={library} cards={cards ?? []} visible={workspaceView} active={active} refer={refer} />
+      </Suspense>}
       {folderAction && <FolderActions action={folderAction} index={index} close={() => setFolderAction(undefined)}
         entryLabel="正则" setAction={setFolderAction}
         create={(name, parentId) => {

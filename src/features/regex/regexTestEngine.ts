@@ -29,9 +29,10 @@ export function depthConfigurationError({ minDepth, maxDepth }: Pick<RegexScript
   return "";
 }
 
-function skippedReason(script: RegexScript, input: string, options: RegexTestOptions): string | undefined {
+export function regexSkippedReason(script: RegexScript, input: string, options: RegexTestOptions): string | undefined {
   if (options.stage === "direct") return;
   if (script.disabled) return "脚本已禁用。";
+  if (!script.findRegex) return "查找表达式为空。";
   if (!input) return "SillyTavern 消息流程会跳过空文本。";
   if (!script.placement.includes(options.placement)) return "当前消息来源不在作用对象中。";
   if (options.isEdit && !script.runOnEdit) return "脚本未启用编辑消息时执行。";
@@ -51,9 +52,12 @@ function escapeMacro(value: string): string {
 }
 
 export function testRegex(script: RegexScript, input: string, options: RegexTestOptions): RegexTestResult {
+  if (options.depth !== null && !Number.isSafeInteger(options.depth)) throw new Error("模拟消息深度必须是整数或留空。");
+
+  const skipped = regexSkippedReason(script, input, options);
+  if (skipped) return { output: input, matches: [], unresolvedMacros: [], skipped };
   const invalidDepth = depthConfigurationError(script);
   if (invalidDepth) throw new Error(invalidDepth);
-  if (options.depth !== null && !Number.isSafeInteger(options.depth)) throw new Error("模拟消息深度必须是整数或留空。");
 
   const unresolved = new Set<string>();
   const macros = new Map(Object.entries(options.macros).map(([key, value]) => [key.trim().toLowerCase(), value]));
@@ -67,8 +71,6 @@ export function testRegex(script: RegexScript, input: string, options: RegexTest
   const expression = macroMode === 1 || macroMode === 2
     ? substitute(script.findRegex, macroMode === 2) : script.findRegex;
   const regex = compileRegex(expression);
-  const skipped = skippedReason(script, input, options);
-  if (skipped) return { output: input, matches: [], unresolvedMacros: [...unresolved], skipped };
 
   const trimStrings = script.trimStrings.map((trim) => substitute(trim));
   const template = script.replaceString.replace(/\{\{match\}\}/gi, "$0");
