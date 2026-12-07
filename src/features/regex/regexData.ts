@@ -3,6 +3,7 @@ import type { RegexLibrary, RegexResource, RegexSample, RegexScript, RegexTestOp
 import type { BatchFile } from "../../utils/batchExport";
 import { genId } from "../../utils/id";
 import { asRecord } from "../../utils/json";
+import { readBindings, stringIds } from "../protocol/protocolData";
 import { normalizeFolders } from "../worldbook/folders";
 
 export const defaultTestOptions: RegexTestOptions = {
@@ -71,6 +72,7 @@ export function normalizeRegexLibrary(value: unknown): RegexLibrary {
       embeddedIndex: typeof entry.embeddedIndex === "number" && Number.isInteger(entry.embeddedIndex) &&
         entry.embeddedIndex >= 0 ? entry.embeddedIndex : undefined,
       samples: items(entry.samples).map(readSample),
+      ...(Array.isArray(entry.protocolBindings) ? { protocolBindings: readBindings(entry.protocolBindings) } : {}),
     };
   });
   const groupIds = new Set<string>();
@@ -78,6 +80,8 @@ export function normalizeRegexLibrary(value: unknown): RegexLibrary {
     if (!hasId(group.id) || groupIds.has(group.id)) return [];
     groupIds.add(group.id);
     return [{
+      ...group,
+      ...(Array.isArray(group.outputProtocolIds) ? { outputProtocolIds: stringIds(group.outputProtocolIds) } : {}),
       id: group.id, name: typeof group.name === "string" ? group.name : "未命名正则组",
       scriptIds: uniqueIds(group.scriptIds).filter((id) => used.has(id)),
     }];

@@ -39,8 +39,16 @@ export interface CharacterCard {
   regexAssociations?: RegexAssociation[];
   /** 旧工作区中的逐条脚本队列，加载时迁移。 */
   regexIds?: string[];
+  /** RP 设计关联，仅用于工作区。 */
+  rpResources?: CharacterRpResources;
   embeddedRegexIds?: (string | null)[];
   embeddedRegexSourceCardId?: string;
+}
+
+export interface CharacterRpResources {
+  protocolIds: string[];
+  worldBookIds: string[];
+  regex: RegexAssociation[];
 }
 
 export const CHARACTER_TEXT_FIELDS = [

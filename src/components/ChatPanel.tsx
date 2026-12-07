@@ -381,7 +381,7 @@ export default function ChatPanel({
     if (!checkWorkspace()) return;
     const sel = resolveSelection();
     if (!sel) return flashNotice("请先在顶部选择模型。");
-    const items = editingBook || feature === "regex" ? buildItems() : [];
+    const items = editingBook || feature === "regex" || feature === "protocol" ? buildItems() : [];
     if (!messages.length && !items.length)
       return flashNotice("先输入创作要求，或与 AI 讨论设定。");
     if (feature === "worldbook" && !editingBook) return flashNotice("请先新建世界书。");
@@ -649,7 +649,7 @@ export default function ChatPanel({
             {streaming ? (
               <span className="text-accent">生成中…</span>
             ) : (
-              <>{feature === "regex" ? (awaitingReview ? "待确认" : "讨论与创作") : feature === "worldbook" ? (awaitingPlan ? "待确认" : sendMode === "modify" ? "增量创作" : "讨论")
+              <>{(feature === "regex" || feature === "protocol") ? (awaitingReview ? "待确认" : "讨论与创作") : feature === "worldbook" ? (awaitingPlan ? "待确认" : sendMode === "modify" ? "增量创作" : "讨论")
                 : controller?.phase === "ready" ? "已生成 · 聊天即修改" : "设计中"}</>
             )}
           </span>

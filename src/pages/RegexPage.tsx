@@ -10,6 +10,7 @@ import { addFolder, deleteFolder, indexWorldBook, moveEntries, moveFolder, renam
 import type { RegexAiSelection } from "../features/regex/regexAiOperations";
 import type { useRegexWorkbench } from "../features/regex/useRegexWorkbench";
 import type { WorkbenchReference } from "../features/regex/RegexWorkbench";
+import { ScriptProtocols } from "../features/protocol/ProtocolAssociations";
 import { RegexGroups } from "../features/regex/RegexGroups";
 import { cardRegexAssociations, regexImpactCardNames } from "../features/regex/characterRegex";
 import { regexLabel } from "../features/regex/RegexPicker";
@@ -24,7 +25,7 @@ const RegexEditor = lazy(() => import("../features/regex/RegexEditor"));
 const folderDragType = "application/x-stcm-regex-folder";
 const entryDragType = "application/x-stcm-regex-entry";
 
-export default function RegexPage({ requestedId, onSelect, work, workspaceView, active, setWorkspaceView, refer, onPrecision, aiOpen, toggleAi }: {
+export default function RegexPage({ requestedId, onSelect, work, workspaceView, active, setWorkspaceView, refer, referProtocol, onPrecision, aiOpen, toggleAi }: {
   requestedId?: string;
   onSelect(id?: string): void;
   work: ReturnType<typeof useRegexWorkbench>;
@@ -32,6 +33,7 @@ export default function RegexPage({ requestedId, onSelect, work, workspaceView, 
   active: boolean;
   setWorkspaceView(value: boolean): void;
   refer(value: WorkbenchReference): void;
+  referProtocol(value: WorkbenchReference): void;
   onPrecision(selection: RegexAiSelection): void;
   aiOpen: boolean;
   toggleAi(): void;
@@ -304,6 +306,9 @@ export default function RegexPage({ requestedId, onSelect, work, workspaceView, 
               <button className="btn" disabled={globalPosition <= 0} onClick={() => changeGlobalOrder(-1)}>执行顺序上移</button>
               <button className="btn" disabled={globalPosition >= library.entries.length - 1} onClick={() => changeGlobalOrder(1)}>执行顺序下移</button>
             </div>
+            <ScriptProtocols key={resource.id} resource={resource} change={(protocolBindings) => updateLibrary((current) => ({
+              ...current, entries: current.entries.map((entry) => entry.id === resource.id ? { ...entry, protocolBindings } : entry),
+            }))} />
             <Suspense fallback={<p className="text-sm text-muted">正在加载正则编辑器…</p>}>
               <RegexEditor key={resource.id} resource={resource} impact={impact(new Set([resource.id]))} onPrecision={onPrecision}
                 onChange={(patch) => updateLibrary((current) => updateRegexResource(current, resource.id, patch), "debounce")}
@@ -316,7 +321,7 @@ export default function RegexPage({ requestedId, onSelect, work, workspaceView, 
         </div>
       </div>
       {work.ready && <Suspense fallback={workspaceView ? <p className="m-4 text-sm text-muted">正在加载测试工作台…</p> : null}>
-        <Workbench work={work} library={library} cards={cards ?? []} visible={workspaceView} active={active} refer={refer} />
+        <Workbench work={work} library={library} cards={cards ?? []} visible={workspaceView} active={active} refer={refer} referProtocol={referProtocol} />
       </Suspense>}
       {folderAction && <FolderActions action={folderAction} index={index} close={() => setFolderAction(undefined)}
         entryLabel="正则" setAction={setFolderAction}

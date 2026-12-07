@@ -1,3 +1,4 @@
+import { CardRpAssociations } from "../features/protocol/ProtocolAssociations";
 import { CardRegexAssociations } from "../features/regex/CardRegexAssociations";
 import { cardRegexAssociations, getEmbeddedRegex, packageCharacterRegex, prepareEditableCharacterRegex } from "../features/regex/characterRegex";
 import { useRegexLibrary } from "../features/regex/regexContext";
@@ -342,6 +343,7 @@ export default function CharacterPage({ onEditWorldBook, onEditRegex, onTestRege
               </div>
             )}
           </section>
+          <CardRpAssociations card={card} update={(rpResources) => updateActive({ rpResources })} />
           <CardRegexAssociations key={card.id} card={card} library={library} ready={regexReady}
             edit={onEditRegex} test={() => onTestRegex(card.id)}
             extract={() => {

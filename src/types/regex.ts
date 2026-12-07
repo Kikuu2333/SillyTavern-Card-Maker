@@ -1,3 +1,4 @@
+import type { RegexProtocolBinding } from "./protocol";
 import type { FolderId, WorldBookFolder } from "./worldbook";
 
 export interface RegexScript extends Record<string, unknown> {
@@ -64,12 +65,14 @@ export interface RegexResource {
   embeddedIndex?: number;
   samples: RegexSample[];
   references?: RegexRelatedTarget[];
+  protocolBindings?: RegexProtocolBinding[];
 }
 
 export interface RegexGroup {
   id: string;
   name: string;
   scriptIds: string[];
+  outputProtocolIds?: string[];
 }
 
 export type RegexAssociation =
@@ -103,6 +106,9 @@ export interface RegexScenario {
 export interface RegexWorkbenchState {
   input: string;
   templateId: string;
+  protocolId?: string;
+  protocolAliases?: boolean;
+  protocolExpectation?: "valid" | "invalid";
   scriptId: string;
   mode: "single" | "sequence" | "compare";
   stage: RegexTestOptions["stage"];

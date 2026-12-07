@@ -10,12 +10,14 @@ import { createServer as createViteServer } from "vite";
 
 const workerSuite = process.argv[2] === "regex";
 const workbenchSuite = process.argv[2] === "workbench";
-const useVite = workerSuite || workbenchSuite;
+const protocolSuite = process.argv[2] === "protocol";
+const appSuite = workbenchSuite || protocolSuite;
+const useVite = workerSuite || appSuite;
 const temp = mkdtempSync(join(tmpdir(), "stcm-browser-"));
 const vite = useVite ? await createViteServer({
-  cacheDir: join(temp, "vite"), configFile: workbenchSuite ? undefined : false, appType: "custom",
+  cacheDir: join(temp, "vite"), configFile: appSuite ? undefined : false, appType: "custom",
   server: { middlewareMode: true, hmr: false, ws: false },
-  ...(workbenchSuite ? { optimizeDeps: {
+  ...(appSuite ? { optimizeDeps: {
     noDiscovery: true, include: ["react", "react-dom", "react-dom/client", "react/jsx-runtime", "react/jsx-dev-runtime", "markdown-it", "dompurify"],
   } } : {}),
 }) : undefined;
@@ -39,11 +41,12 @@ const server = createServer(async (request, response) => {
   } else if (workbenchSuite && request.url === "/blocked-resource") {
     canaries++;
     response.writeHead(204).end();
-  } else if (workbenchSuite && request.url === "/workbench-app") {
+  } else if (appSuite && request.url === "/workbench-app") {
     const html = await vite.transformIndexHtml("/workbench-app", readFileSync("index.html", "utf8"));
     response.writeHead(200, { "content-type": "text/html;charset=UTF-8" }).end(html);
   } else if (request.url === "/") {
-    const entry = workbenchSuite ? '<script type="module" src="/test/regex-workbench.browser.ts"></script>'
+    const entry = protocolSuite ? '<script type="module" src="/test/output-protocol.browser.ts"></script>'
+      : workbenchSuite ? '<script type="module" src="/test/regex-workbench.browser.ts"></script>'
       : workerSuite ? '<script type="module" src="/test/regex.browser.ts"></script>' : '<script defer src="/test.js"></script>';
     response.writeHead(200, { "content-type": "text/html;charset=UTF-8" }).end('<!doctype html><meta charset="utf-8">' + entry);
   } else if (vite) {
@@ -65,14 +68,15 @@ let diagnostics = "";
 child.stderr.on("data", (part) => { diagnostics = (diagnostics + part).slice(-1600); });
 child.on("error", reject);
 child.on("exit", (code) => reject(new Error("Chromium 已退出（" + code + "）。" + diagnostics)));
-const timeout = setTimeout(() => reject(new Error("Chromium 测试超时。" + diagnostics)), workbenchSuite ? 90_000 : 30_000);
+const timeout = setTimeout(() => reject(new Error("Chromium 测试超时。" + diagnostics)), appSuite ? 90_000 : 30_000);
 try {
   const report = await result;
-  if (workbenchSuite) {
+  if (appSuite) {
     const data = JSON.parse(report);
     assert.equal(data.status, "PASS", data.error);
     assert.equal(canaries, 0, "A resource request left the preview.");
-    console.log("Regex Workbench passed in Chromium: " + JSON.stringify(data.metrics));
+    console.log((protocolSuite ? "Output protocols" : "Regex Workbench") +
+      " passed in Chromium: " + JSON.stringify(data.metrics));
   } else {
     assert.equal(report, "PASS");
     console.log(workerSuite

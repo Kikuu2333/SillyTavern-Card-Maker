@@ -1,4 +1,5 @@
 import { useState } from "react";
+import { ProtocolPicker } from "../protocol/ProtocolAssociations";
 import { useCharacterCtx } from "../character/characterContext";
 import { regexJson } from "../../sillytavern/regex";
 import { exportTextFile } from "../../utils/fileio";
@@ -72,6 +73,10 @@ export function RegexGroups({ onClose }: { onClose(): void }) {
         </form>}
         {group && <>
           {impact && <p className="text-xs text-muted">{impact}</p>}
+          <ProtocolPicker label="正则组关联输出协议" ids={group.outputProtocolIds} change={(outputProtocolIds) =>
+            updateLibrary((current) => ({ ...current,
+              groups: current.groups.map((item) => item.id === group.id ? { ...item, outputProtocolIds } : item),
+            }))} />
           <RegexPicker library={library} ids={group.scriptIds} onChange={selectGroup} />
           <RegexOrder library={library} ids={group.scriptIds} onChange={selectGroup} />
           <button className="btn" disabled={!group.scriptIds.length} onClick={() => {

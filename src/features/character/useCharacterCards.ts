@@ -5,6 +5,8 @@ import {
 } from "../../types/character";
 import { loadWorkspace, updateWorkspace } from "../../storage/workspace";
 import { genId } from "../../utils/id";
+import { stringIds } from "../protocol/protocolData";
+import { asRecord } from "../../utils/json";
 import { normalizeRegexAssociations } from "../regex/characterRegex";
 
 export type CharacterStatus = "designing" | "modified";
@@ -14,6 +16,7 @@ function normalize(input: unknown): CharacterCard {
   const base = emptyCharacterCard();
   if (!input || typeof input !== "object") return base;
   const obj = input as Record<string, unknown>;
+  const rp = asRecord(obj.rpResources);
   return {
     ...base,
     ...obj,
@@ -22,6 +25,10 @@ function normalize(input: unknown): CharacterCard {
     embeddedRegexSourceCardId: typeof obj.embeddedRegexSourceCardId === "string" ? obj.embeddedRegexSourceCardId : undefined,
     regexAssociations: normalizeRegexAssociations(obj.regexAssociations, obj.regexIds),
     regexIds: undefined,
+    rpResources: obj.rpResources === rp ? {
+      protocolIds: stringIds(rp.protocolIds) ?? [], worldBookIds: stringIds(rp.worldBookIds) ?? [],
+      regex: normalizeRegexAssociations(rp.regex) ?? [],
+    } : undefined,
     embeddedRegexIds: Array.isArray(obj.embeddedRegexIds)
       ? obj.embeddedRegexIds.map((id) => typeof id === "string" && id ? id : null) : undefined,
     tags: Array.isArray(obj.tags) ? (obj.tags as unknown[]).map(String) : [],

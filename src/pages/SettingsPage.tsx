@@ -105,7 +105,7 @@ function ApiSection() {
   const removeProfile = (id: string) => {
     if (!window.confirm("确定删除这个 API 配置吗？")) return;
     setApiProfiles(apiProfiles.filter((p) => p.id !== id));
-    for (const f of ["character", "worldbook", "preset", "regex", "json"] as const) {
+    for (const f of ["character", "worldbook", "preset", "regex", "protocol", "json"] as const) {
       if (activeProfileId(f) === id) setActiveProfile(f, undefined);
     }
   };

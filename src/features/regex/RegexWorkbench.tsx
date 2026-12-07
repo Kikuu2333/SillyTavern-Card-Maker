@@ -1,4 +1,7 @@
 import { lazy, Suspense, useEffect, useRef, useState } from "react";
+import { useProtocols } from "../protocol/protocolContext";
+import { protocolSample, protocolSampleKinds, type ProtocolSampleKind } from "../protocol/protocolFormat";
+import { diagnoseProtocolRun, type ProtocolRunReport } from "../protocol/protocolTest";
 import { REGEX_PLACEMENTS } from "../../sillytavern/regex";
 import type { CharacterCard } from "../../types/character";
 import type { RegexLibrary, RegexSample, RegexTestOptions, RegexTestTarget, RegexTextTemplate } from "../../types/regex";
@@ -13,7 +16,7 @@ import { resolveWorkbenchTargets, runWorkbench, type WorkbenchRun, type Workbenc
 const PlayerPreview = lazy(() => import("./RegexPlayerPreview").then((module) => ({ default: module.RegexPlayerPreview })));
 const stages = { direct: "直接测试", message: "普通消息", display: "显示层", prompt: "提示词层" } as const;
 const views = { source: "替换源码", player: "玩家视图", ai: "AI 视图" } as const;
-export type WorkbenchReference = { name: string; input: string; options: RegexTestOptions; step?: WorkbenchStep; output?: string; expected?: string };
+export type WorkbenchReference = { name: string; input: string; options: RegexTestOptions; step?: WorkbenchStep; output?: string; expected?: string; protocolReport?: ProtocolRunReport };
 
 function TargetEditor({ items, choices, change }: {
   items: RegexTestTarget[];
@@ -71,20 +74,34 @@ function StepDetails({ step, refer }: { step: WorkbenchStep; refer?(): void }) {
   </details>;
 }
 
-export function RegexWorkbench({ work, library, cards, visible, active, refer }: {
+export function RegexWorkbench({ work, library, cards, visible, active, refer, referProtocol }: {
   work: ReturnType<typeof useRegexWorkbench>;
   library: RegexLibrary;
   cards: CharacterCard[];
   visible: boolean;
   active: boolean;
   refer(value: WorkbenchReference): void;
+  referProtocol(value: WorkbenchReference): void;
 }) {
   const { state, templates, update, saveTemplates } = work;
+  const { protocols } = useProtocols();
+  const protocol = protocols.find(({ id }) => id === state.protocolId);
+  const [sampleKind, setSampleKind] = useState<ProtocolSampleKind>("normal");
+  function loadProtocolSample() {
+    if (!protocol) return;
+    try {
+      const input = protocolSample(protocol, sampleKind);
+      setSample(undefined);
+      setError("");
+      update({ input, templateId: "", protocolExpectation: sampleKind === "missing" || sampleKind === "malformed" ? "invalid" : "valid",
+        ...(sampleKind === "alias" ? { protocolAliases: true } : {}) });
+    } catch (reason) { setError(reason instanceof Error ? reason.message : String(reason)); }
+  }
   const [libraryOpen, setLibraryOpen] = useState<true | { input: string; options?: RegexTestOptions }>();
   const [timeout, setTimeoutText] = useState("1500");
   const [running, setRunning] = useState(false);
   const [error, setError] = useState("");
-  const [report, setReport] = useState<{ items: { name: string; value: WorkbenchRun }[]; expected: string | null; state: typeof state }>();
+  const [report, setReport] = useState<{ items: { name: string; value: WorkbenchRun; protocolReport?: ProtocolRunReport }[]; expected: string | null; state: typeof state; protocolRevision?: number }>();
   const [visibleResult, setVisibleResult] = useState(0);
   const [sample, setSample] = useState<{ scriptId: string; id: string; value: RegexSample }>();
   const pending = useRef<AbortController | null>(null);
@@ -136,9 +153,11 @@ export function RegexWorkbench({ work, library, cards, visible, active, refer }:
       });
       const items = [];
       for (let index = 0; index < resolved.length; index += 2) {
-        items.push(...await Promise.all(resolved.slice(index, index + 2).map(async ({ name, scripts }) => ({
-          name, value: await runWorkbench(scripts, state.input, config, runRegexTest, limit, controller.signal),
-        }))));
+        items.push(...await Promise.all(resolved.slice(index, index + 2).map(async ({ name, scripts }) => {
+          const value = await runWorkbench(scripts, state.input, config, runRegexTest, limit, controller.signal);
+          return { name, value, protocolReport: protocol ? diagnoseProtocolRun(protocol, value, library,
+            state.protocolAliases === true, state.protocolExpectation ?? "valid") : undefined };
+        })));
       }
       controller.signal.throwIfAborted();
       const expected = state.mode === "single" && matchesSample && sample &&
@@ -146,7 +165,7 @@ export function RegexWorkbench({ work, library, cards, visible, active, refer }:
         sample.value.options.depth === config.depth && sample.value.options.isEdit === config.isEdit &&
         JSON.stringify(sample.value.options.macros) === JSON.stringify(config.macros) ? sample.value.expected : null;
       setVisibleResult(0);
-      setReport({ items, expected, state });
+      setReport({ items, expected, state, protocolRevision: protocol?.revision });
     } catch (reason) {
       setError(controller.signal.aborted ? "已取消本次测试。" : reason instanceof Error ? reason.message : String(reason));
       controller.abort();
@@ -157,8 +176,9 @@ export function RegexWorkbench({ work, library, cards, visible, active, refer }:
   }
 
   const loadedSample = matchesSample ? sample?.id ?? "" : "";
-  const viewChanged = report && (["input", "stage", "mode", "scriptId", "sequence", "scenarios", "options", "macroText"] as const)
-    .some((key) => report.state[key] !== state[key]);
+  const viewChanged = report && (report.protocolRevision !== protocol?.revision ||
+    (["input", "stage", "mode", "scriptId", "sequence", "scenarios", "options", "macroText", "protocolId",
+      "protocolAliases", "protocolExpectation"] as const).some((key) => report.state[key] !== state[key]));
   return <div className={visible ? "min-h-0 flex-1 overflow-auto p-4" : "hidden"}>
     <div className="mx-auto max-w-[1400px] space-y-4">
       <section className="card space-y-3 p-4" aria-label="统一正则测试工作台">
@@ -187,6 +207,27 @@ export function RegexWorkbench({ work, library, cards, visible, active, refer }:
             })}>覆盖模板</button>
           </>}
         </div>
+        {(protocols.length > 0 || state.protocolId) && <div className="flex flex-wrap items-end gap-2 rounded border border-border p-2">
+          <label className="text-xs">验证输出协议<select className="input" value={state.protocolId ?? ""}
+            onChange={(event) => update({ protocolId: event.target.value || undefined, protocolExpectation: "valid" })}>
+            <option value="">关闭协议验证</option>
+            {state.protocolId && !protocol && <option value={state.protocolId}>失效协议 · {state.protocolId}</option>}
+            {protocols.map(({ id, name }) => <option key={id} value={id}>{name}</option>)}
+          </select></label>
+          {protocol && <>
+            <label className="text-xs">样本类型<select className="input" value={sampleKind}
+              onChange={(event) => setSampleKind(event.target.value as ProtocolSampleKind)}>
+              {Object.entries(protocolSampleKinds).map(([id, name]) => <option key={id} value={id}>{name}</option>)}
+            </select></label>
+            <button className="btn" onClick={loadProtocolSample}>生成协议测试原文</button>
+            <label className="text-xs">协议测试预期<select className="input" value={state.protocolExpectation ?? "valid"}
+              onChange={(event) => update({ protocolExpectation: event.target.value === "invalid" ? "invalid" : "valid" })}>
+              <option value="valid">原文与捕获应通过</option><option value="invalid">预期检出无效原文</option>
+            </select></label>
+            <label className="flex items-center gap-1 self-center text-xs"><input type="checkbox" checked={state.protocolAliases ?? false}
+              onChange={(event) => update({ protocolAliases: event.target.checked })} />接受旧字段别名</label>
+          </>}
+        </div>}
         <RegexTextEditor label="测试原文" value={state.input} rows={5} onChange={(input) => update({ input }, false)} />
         {state.mode === "single" && <div className="grid gap-2 sm:grid-cols-2">
           <label className="text-xs">测试正则<select className="input" aria-label="测试正则" value={script?.id ?? ""} onChange={(event) => update({ scriptId: event.target.value })}>
@@ -269,14 +310,25 @@ export function RegexWorkbench({ work, library, cards, visible, active, refer }:
             {report.items.map(({ name }, index) => <option key={index} value={index}>{name}</option>)}
           </select>}
         <div className={state.layout === "columns" ? "grid gap-3 [grid-template-columns:repeat(auto-fit,minmax(min(100%,320px),1fr))]" : "grid gap-3"}>
-          {report?.items.map(({ name, value }, index) => (state.layout !== "switch" || visibleResult === index) && <article className="min-w-0 space-y-3 border-t border-border pt-2" key={index}>
+          {report?.items.map(({ name, value, protocolReport }, index) => (state.layout !== "switch" || visibleResult === index) && <article className="min-w-0 space-y-3 border-t border-border pt-2" key={index}>
             <h3 className="text-sm font-semibold">{name}</h3>
             {report.expected !== null && <p className="text-xs">
               {value.steps.some(({ stage, error }) => stage === value.options.stage && error) ? "运行错误，无法判断预期。" :
                 value.source === report.expected ? "与预期输出一致。" : "与预期输出不同。"}
             </p>}
-            <button className="btn" onClick={() => refer({ name, input: value.input, options: value.options,
-              output: value[state.preview], expected: report.expected ?? undefined })}>发送当前结果到 AI 参考</button>
+            {protocolReport && <div className="space-y-1 rounded bg-panel-2 p-2 text-xs" aria-label="输出协议验证结果">
+              <p>{protocolReport.protocol} · {protocolReport.verdict}</p>
+              {protocolReport.inputIssues.length > 0 && <ul>{protocolReport.inputIssues.map((part, index) =>
+                <li key={index}>{part}</li>)}</ul>}
+              {protocolReport.captureIssues.length > 0 && <ul>{protocolReport.captureIssues.map((part, index) =>
+                <li key={index}>{part}</li>)}</ul>}
+            </div>}
+            <div className="flex flex-wrap gap-2">
+              <button className="btn" onClick={() => refer({ name, input: value.input, options: value.options,
+                output: value[state.preview], expected: report.expected ?? undefined, protocolReport })}>发送当前结果到 AI 参考</button>
+              <button className="btn" onClick={() => referProtocol({ name, input: value.input, options: value.options,
+                output: value[state.preview], expected: report.expected ?? undefined, protocolReport })}>发送结果到协同创作</button>
+            </div>
             {state.preview === "player" && active && visible
               ? <Suspense fallback={<p className="text-xs text-muted">加载预览…</p>}>
                 <PlayerPreview text={value.player} width={Math.min(1920, Math.max(240, state.width))} theme={state.theme} />
@@ -291,7 +343,7 @@ export function RegexWorkbench({ work, library, cards, visible, active, refer }:
                   <span className="pt-2 text-xs">{stepIndex + 1}</span>
                   <div className="min-w-0 flex-1"><StepDetails step={step} refer={() => refer({
                     name: name + " / " + step.name, input: step.input, options: { ...value.options, stage: step.stage }, step,
-                    expected: report.expected ?? undefined,
+                    expected: report.expected ?? undefined, protocolReport,
                   })} /></div>
                 </div>)}
               </details>;

@@ -40,6 +40,7 @@ interface CharacterCtx {
   activeId: string | null;
   status: "designing" | "generated" | "modified";
   savedAt: Date | null;
+  replaceCards(cards: CharacterCard[]): void;
   selectCard(id: string): void;
   updateActive(patch: Partial<CharacterCard>): void;
   addCard(): CharacterCard;
@@ -106,7 +107,7 @@ export function CharacterProvider({ children }: { children: ReactNode }) {
     setUndoDepth(undoStackRef.current.length);
     setCards(cards.map((c) => (c.id === item.cardId
       ? {
-        ...item.card, embeddedWorldBookId: c.embeddedWorldBookId,
+        ...item.card, embeddedWorldBookId: c.embeddedWorldBookId, rpResources: c.rpResources,
         regexAssociations: cardRegexAssociations(c), regexIds: undefined,
         embeddedRegexIds: c.embeddedRegexIds, embeddedRegexSourceCardId: c.embeddedRegexSourceCardId,
       }
@@ -253,6 +254,7 @@ export function CharacterProvider({ children }: { children: ReactNode }) {
     activeId,
     status,
     savedAt,
+    replaceCards: setCards,
     selectCard,
     updateActive: updateActiveManual,
     addCard,

@@ -27,6 +27,7 @@ import type {
 export type PrecisionEditResult = ApplyResult & { budget?: ContextBudget; usage?: UsageInfo; cancelled?: boolean };
 
 interface WorldBookCtx extends Omit<ReturnType<typeof useWorldBooks>, "setBooks" | "updateBookById"> {
+  replaceBooks(books: WorldBook[]): void;
   controller: ChatPanelController;
   modifyEntryContent(entryId: string, options: ChatRequestOptions): Promise<PrecisionEditResult>;
   undoDepth: number;
@@ -170,6 +171,7 @@ export function WorldBookProvider({ children }: { children: ReactNode }) {
 
   const value: WorldBookCtx = {
     ...wb,
+    replaceBooks: setBooks,
     controller,
     modifyEntryContent,
     undoDepth,

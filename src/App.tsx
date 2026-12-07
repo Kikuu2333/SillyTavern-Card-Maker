@@ -10,6 +10,10 @@ import { RegexAuthoringSettings, RegexAiReviewDialog } from "./features/regex/Re
 import { useRegexAuthoring } from "./features/regex/useRegexAuthoring";
 import { useRegexWorkbench } from "./features/regex/useRegexWorkbench";
 import { useRegexLibrary } from "./features/regex/regexContext";
+import ProtocolPage from "./pages/ProtocolPage";
+import { ProtocolAuthoringSettings, ProtocolReview } from "./features/protocol/ProtocolAuthoring";
+import { useProtocols } from "./features/protocol/protocolContext";
+import { useProtocolAuthoring } from "./features/protocol/useProtocolAuthoring";
 import SettingsPage from "./pages/SettingsPage";
 import { useCharacterCtx } from "./features/character/characterContext";
 import { useWorldBookCtx } from "./features/worldbook/worldbookContext";
@@ -29,6 +33,8 @@ export default function App() {
   const preset = usePresetCtx();
   const { savedAt: regexSavedAt, library: regexLibrary } = useRegexLibrary();
   const work = useRegexWorkbench();
+  const protocols = useProtocols();
+  const protocolAi = useProtocolAuthoring(work);
   const regexAi = useRegexAuthoring(work, character.cards ?? []);
   const [workspaceView, setWorkspaceView] = useState(false);
   const [regexAiOpen, setRegexAiOpen] = useState(false);
@@ -52,9 +58,24 @@ export default function App() {
     }} />,
     worldbook: <WorldBookPage visible={page === "worldbook"} />,
     preset: <PresetPage />,
+    protocol: <ProtocolPage onReview={protocolAi.propose} onWorkbench={(protocolId, input, kind) => {
+      const groups = regexLibrary.groups.filter(({ outputProtocolIds }) => outputProtocolIds?.includes(protocolId));
+      const scripts = regexLibrary.entries.filter(({ protocolBindings }) => protocolBindings?.some((item) => item.protocolId === protocolId));
+      const sequence = [...groups.map(({ id }) => ({ kind: "group" as const, id })),
+        ...scripts.map(({ id }) => ({ kind: "script" as const, id }))];
+      work.update({ input, protocolId, templateId: "", protocolAliases: kind === "alias",
+        protocolExpectation: kind === "missing" || kind === "malformed" ? "invalid" : "valid",
+        mode: sequence.length > 1 || groups.length ? "sequence" : "single", sequence,
+        scriptId: scripts[0]?.id ?? "", stage: scripts[0]?.script.markdownOnly ? "display"
+          : scripts[0]?.script.promptOnly ? "prompt" : "direct",
+      });
+      setWorkspaceView(true);
+      setPage("regex");
+    }} />,
     regex: <RegexPage requestedId={work.state.scriptId} onSelect={selectRegex} work={work}
       workspaceView={workspaceView} active={page === "regex"} setWorkspaceView={setWorkspaceView}
-      refer={(value) => { regexAi.refer(value); setRegexAiOpen(true); }} onPrecision={regexAi.setSelection}
+      refer={(value) => { regexAi.refer(value); setRegexAiOpen(true); }}
+      referProtocol={(value) => { protocolAi.refer(value); setPage("protocol"); }} onPrecision={regexAi.setSelection}
       aiOpen={regexAiOpen} toggleAi={() => setRegexAiOpen(!regexAiOpen)} />,
     archive: <ArchivePage />,
     settings: <SettingsPage />,
@@ -132,7 +153,7 @@ export default function App() {
       </header>
 
       <div className="flex min-h-0 flex-1">
-        {PAGES.filter((p) => p.id === "character" || p.id === "worldbook" || p.id === "preset" || p.id === "regex").map((p) => (
+        {PAGES.filter((p) => p.id === "character" || p.id === "worldbook" || p.id === "preset" || p.id === "regex" || p.id === "protocol").map((p) => (
           <aside
             key={p.id}
             className={
@@ -140,14 +161,16 @@ export default function App() {
               (p.id === page && (p.id !== "regex" || regexAiOpen) ? "flex" : "hidden")
             }
           >
+            {p.id === "protocol" && <ProtocolAuthoringSettings ai={protocolAi} />}
             {p.id === "regex" && <RegexAuthoringSettings ai={regexAi} selected={hasRegex} />}
             <ChatPanel
               page={p}
               onOpenSettings={() => setPage("settings")}
-              extraContext={p.id === "regex" ? regexAi.referenceContext : undefined}
-              requestAction={p.id === "regex" ? "生成正则计划" : undefined}
-              awaitingReview={p.id === "regex" && Boolean(regexAi.review)}
-              extraUndo={p.id === "regex" ? { depth: regexAi.undoDepth, fn: regexAi.undoLast } : undefined}
+              extraContext={p.id === "regex" ? regexAi.referenceContext : p.id === "protocol" ? protocolAi.referenceContext : undefined}
+              requestAction={p.id === "regex" ? "生成正则计划" : p.id === "protocol" ? "生成协同计划" : undefined}
+              awaitingReview={p.id === "regex" ? Boolean(regexAi.review) : p.id === "protocol" && Boolean(protocolAi.review)}
+              extraUndo={p.id === "regex" ? { depth: regexAi.undoDepth, fn: regexAi.undoLast }
+                : p.id === "protocol" ? { depth: protocols.undoDepth, fn: protocols.undoLast } : undefined}
               controller={
                 p.id === "character"
                   ? character.controller
@@ -155,7 +178,7 @@ export default function App() {
                     ? worldbook.controller
                     : p.id === "preset"
                       ? preset.controller
-                      : regexAi.controller
+                      : p.id === "protocol" ? protocolAi.controller : regexAi.controller
               }
             />
           </aside>
@@ -171,6 +194,8 @@ export default function App() {
           </main>
         ))}
       </div>
+      {page === "protocol" && protocolAi.review &&
+        <ProtocolReview plan={protocolAi.review} close={protocolAi.closeReview} confirm={protocolAi.confirm} />}
       {page === "regex" && regexAi.review && <RegexAiReviewDialog ai={regexAi} cards={character.cards ?? []} />}
     </div>
   );

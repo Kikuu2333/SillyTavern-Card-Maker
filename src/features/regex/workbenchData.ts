@@ -54,6 +54,10 @@ export function readWorkbench(value: unknown): RegexWorkbenchState {
   });
   return {
     input: text(raw.input), templateId: text(raw.templateId), scriptId: text(raw.scriptId),
+    ...(isText(raw.protocolId) && raw.protocolId ? {
+      protocolId: raw.protocolId, protocolAliases: raw.protocolAliases === true,
+      protocolExpectation: raw.protocolExpectation === "invalid" ? "invalid" as const : "valid" as const,
+    } : {}),
     mode: option(raw.mode, ["single", "sequence", "compare"]),
     stage, options, macroText: text(raw.macroText, JSON.stringify(options.macros, null, 2)),
     preview: option(raw.preview, ["source", "player", "ai"]),
