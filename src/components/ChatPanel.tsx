@@ -332,7 +332,7 @@ export default function ChatPanel({
         error: true,
       };
     }
-    const res = controller.applyAiJson(obj, mode);
+    const res = controller.applyAiJson(obj, mode, raw);
     return {
       message: res.ok ? res.message : `${res.message}\n\n${raw.slice(0, 2000)}`,
       error: !res.ok,
@@ -757,7 +757,7 @@ export default function ChatPanel({
                   className={highlightId && m.id === highlightId ? "stcm-msg-flash" : undefined}
                 >
                   {/* 极简思考行 */}
-                  {m.role === "assistant" && m.reasoning ? (
+                  {feature !== "protocol" && m.role === "assistant" && m.reasoning ? (
                     <div className="mr-8 mb-1">
                       <button
                         className="flex items-center gap-1 text-[11px] text-muted/80 hover:text-muted"

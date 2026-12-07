@@ -68,6 +68,22 @@ const operations: Record<string, string[]> = {
   patch_card: ["id", "field", "before", "after", "start"],
 };
 
+function operationType(operation: Record<string, unknown>) {
+  const hasOwn = (key: string) => Object.prototype.hasOwnProperty.call(operation, key);
+  const aliases = ["type", "action"].filter(hasOwn);
+  const hint = aliases.length ? " 操作对象包含 " + aliases.map((key) => "「" + key + "」").join("、") +
+    "，请检查字段名。操作类型字段必须是「op」。" : "";
+  if (!hasOwn("op")) throw new Error("缺少操作类型字段「op」。" + hint);
+
+  const { op } = operation;
+  if (typeof op !== "string" || !Object.prototype.hasOwnProperty.call(operations, op)) {
+    throw new Error("不支持的操作类型「op」，实际收到 " + JSON.stringify(op) +
+      "。支持的操作：" + Object.keys(operations).join("、") + "。" + hint);
+  }
+  if (aliases.length) throw new Error("包含不支持的操作字段。" + hint);
+  return op;
+}
+
 function object(value: unknown) {
   const record = asRecord(value);
   if (value !== record) throw new Error("需要 JSON 对象。");
@@ -204,9 +220,8 @@ export function planProtocolOperations(response: Record<string, unknown>, before
     touchedBindings.add(id);
   };
 
-  function apply(operation: Record<string, unknown>) {
-    const { op, id: ref, tempId, fields } = operation;
-    if (typeof op !== "string" || !Object.prototype.hasOwnProperty.call(operations, op)) throw new Error("不支持的协同操作。");
+  function apply(operation: Record<string, unknown>, op: string) {
+    const { id: ref, tempId, fields } = operation;
     only(operation, ["op", ...operations[op]]);
     if (op === "create_protocol" || op === "update_protocol" || op === "delete_protocol" ||
         op === "add_field" || op === "update_field" || op === "remove_field" || op === "order_fields") {
@@ -364,8 +379,13 @@ export function planProtocolOperations(response: Record<string, unknown>, before
     const items = list(response.operations);
     if (!items.length) throw new Error("计划没有操作。");
     for (const [index, raw] of items.entries()) {
-      try { apply(object(raw)); } catch (error) {
-        throw new Error("操作 " + (index + 1) + "（" + String(asRecord(raw).op ?? "?") + "）" +
+      let op: string | undefined;
+      try {
+        const operation = object(raw);
+        op = operationType(operation);
+        apply(operation, op);
+      } catch (error) {
+        throw new Error("操作 " + (index + 1) + (op ? "（" + op + "）" : " ") +
           (error instanceof Error ? error.message : String(error)));
       }
     }

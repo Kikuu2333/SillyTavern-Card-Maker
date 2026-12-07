@@ -71,7 +71,29 @@ function Difference({ row }: { row: PlanResource }) {
   </details>;
 }
 
-export function ProtocolReview({ plan, close, confirm }: { plan: ProtocolPlan; close(): void; confirm(): void }) {
+function RawPlanJson({ json }: { json: string }) {
+  const [notice, setNotice] = useState("");
+  async function copy() {
+    try {
+      await navigator.clipboard.writeText(json);
+      setNotice("已复制原始 JSON。");
+    } catch {
+      setNotice("剪贴板不可用。可选中下方 JSON 手动复制。");
+    }
+  }
+  return <details className="space-y-2 rounded border border-border p-2">
+    <summary className="cursor-pointer font-medium">查看模型最终 JSON</summary>
+    <div className="flex flex-wrap items-center gap-2">
+      <button className="btn" onClick={() => void copy()}>复制原始 JSON</button>
+      <span role="status" className="text-xs text-muted">{notice}</span>
+    </div>
+    <pre aria-label="模型最终 JSON" className="max-h-72 overflow-auto whitespace-pre-wrap break-all rounded bg-panel-2 p-2 text-xs">{json}</pre>
+  </details>;
+}
+
+export function ProtocolReview({ plan, rawJson, close, confirm }: {
+  plan: ProtocolPlan; rawJson?: string; close(): void; confirm(): void;
+}) {
   const { notice } = useProtocols();
   const [approved, setApproved] = useState<string[]>([]);
   const [risk, setRisk] = useState(false);
@@ -110,6 +132,7 @@ export function ProtocolReview({ plan, close, confirm }: { plan: ProtocolPlan; c
     <div className="space-y-3 text-sm">
       {plan.summary && <p className="whitespace-pre-wrap break-words">{plan.summary}</p>}
       {plan.errors.map((error) => <p key={error} className="text-danger" role="alert">{error}</p>)}
+      {plan.errors.length > 0 && rawJson !== undefined && <RawPlanJson json={rawJson} />}
       {!plan.errors.length && !plan.rows.length && <p>计划没有实际变化。</p>}
       {plan.rows.length > 0 && <>
         <section className="rounded bg-panel-2 p-3" aria-label="影响范围">

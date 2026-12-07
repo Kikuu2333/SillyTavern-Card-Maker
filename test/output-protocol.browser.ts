@@ -1,3 +1,4 @@
+import { planProtocolOperations, resourceKey } from "../src/features/protocol/protocolPlan";
 import { createStatusPlan, fixtureBook, fixtureCard, fixtureEntry, fixtureScript, hiddenCard } from "./protocol-fixtures";
 
 const storageKey = "stcm.workspace";
@@ -13,6 +14,12 @@ let requests = 0;
 let holdNext = false;
 let release: (() => void) | undefined;
 const operations = createStatusPlan();
+const privateReasoning = "REASONING_FIXTURE_NOT_FOR_REVIEW";
+const invalidJson = '{\r\n  "summary" : "原样文本",\r\n  "operations": [\r\n' +
+  '    {"op":"create_book","name":"暂存资源"},\r\n' +
+  '    {"type":"create_book", "name": "' + "诊断".repeat(1120) + '"}\r\n  ]\r\n}';
+let reply = JSON.stringify(operations);
+let clipboardText = "";
 
 function check(value: unknown, message: string): asserts value {
   if (!value) throw new Error(message);
@@ -34,19 +41,37 @@ async function openApp() {
   app = frame.contentDocument!;
   win = frame.contentWindow as typeof win;
   win.confirm = () => true;
+  Object.defineProperty(win.navigator, "clipboard", { configurable: true, value: {
+    writeText: async (content: string) => { clipboardText = content; },
+  } });
   const native = win.fetch.bind(win);
   win.fetch = async (request, init) => {
     if (!String(request).includes("/mock/chat/completions")) return native(request, init);
     requests++;
     const body = String(init?.body);
+    const system: string = JSON.parse(body).messages[0].content;
+    check(system.includes('必须包含字符串字段 "op"') && system.includes('禁止使用 "type" 或 "action" 替代 "op"'),
+      "The system prompt must require the op key.");
+    const exampleStart = system.indexOf("\n{\n") + 1;
+    const exampleEnd = system.indexOf("\n}\n", exampleStart) + 2;
+    const example = JSON.parse(system.slice(exampleStart, exampleEnd));
+    for (const name of ["create_book", "create_entry", "generate_regex", "create_group", "card_rp"]) {
+      check(example.operations.some(({ op }) => op === name), "Missing prompt example: " + name);
+    }
+    const exampleCard = { ...fixtureCard, id: "示例角色卡稳定ID" };
+    const result = planProtocolOperations(example, {
+      protocols: [], books: [], cards: [exampleCard], library: { entries: [], folders: [], groups: [] }, links: [],
+    }, new Set([resourceKey("card", exampleCard.id)]));
+    check(!result.errors.length, "Prompt example failed validation: " + result.errors.join(" "));
     check(body.includes("Selected biography") && body.includes("保留开场"), "Selected cross-module content missing.");
     check(!body.includes("UNSELECTED_SECRET") && body.includes("fixture-entry"), "Unexpected context selection.");
     if (holdNext) {
       holdNext = false;
       await new Promise<void>((resolve) => { release = resolve; });
     }
-    return new Response("data: " + JSON.stringify({ choices: [{ delta: { content: JSON.stringify(operations) } }] }) +
-      "\n\ndata: [DONE]\n\n", { headers: { "content-type": "text/event-stream" } });
+    const response = { choices: [{ delta: { reasoning_content: privateReasoning, content: reply } }] };
+    return new Response("data: " + JSON.stringify(response) + "\n\ndata: [DONE]\n\n",
+      { headers: { "content-type": "text/event-stream" } });
   };
 }
 function button(label: string, root: ParentNode = app) {
@@ -87,6 +112,7 @@ async function plan() {
 }
 async function approve() {
   const review = await until(() => app.querySelector<HTMLDialogElement>("dialog[open]"), "plan review");
+  check(!review.querySelector('[aria-label="模型最终 JSON"]'), "Raw JSON diagnosis remains visible in a valid plan.");
   check(review.textContent?.includes("内容") || review.textContent?.includes("content"), "Worldbook text diff missing.");
   check(review.textContent?.includes("档案组") && review.textContent?.includes("档案员"), "Group or character missing from impact.");
   for (const label of ["已审核输出协议变更", "已审核世界书变更", "已审核正则及组变更", "已审核角色卡变更", "确认影响范围及删除项"]) {
@@ -115,6 +141,29 @@ async function run() {
   await checkLabel("允许编辑 条目 · 档案世界 / 轮次规则");
   await checkLabel("允许编辑 角色卡 · 档案员");
   await click("完成选择");
+
+  reply = "模型的结构化输出如下：\n```json\n" + invalidJson + "\n```";
+  await plan();
+  const failed = await until(() => app.querySelector<HTMLDialogElement>("dialog[open]"), "invalid plan review");
+  const diagnosis = failed.querySelector('[role="alert"]')?.textContent;
+  check(diagnosis?.includes("操作 2 缺少操作类型字段「op」") && diagnosis.includes("「type」"),
+    "Invalid plan did not diagnose the wrong key at its index.");
+  const confirm = [...failed.querySelectorAll("button")].find((item) => item.textContent?.trim() === "确认并应用整批");
+  check(confirm?.disabled, "Invalid plan offered to apply.");
+  const jsonDetails = [...failed.querySelectorAll("details")].find((item) => item.querySelector("summary")?.textContent === "查看模型最终 JSON");
+  check(jsonDetails && !jsonDetails.open, "Raw JSON was not available collapsed.");
+  jsonDetails.querySelector("summary")?.click();
+  const raw = failed.querySelector<HTMLElement>('[aria-label="模型最终 JSON"]');
+  check(raw && visible(raw) && raw.textContent === invalidJson, "Raw JSON was truncated, reserialized or mixed with other content.");
+  await click("复制原始 JSON", failed);
+  check(clipboardText === invalidJson, "Clipboard did not contain the exact final JSON.");
+  await until(() => JSON.stringify(workspace().chatSessions?.protocol ?? {}).includes("协同计划校验失败"), "diagnosis saved to chat history");
+  check(!app.body.textContent?.includes(privateReasoning) && !JSON.stringify(workspace()).includes(privateReasoning),
+    "Model reasoning leaked into the interface or persisted workspace.");
+  await click("拒绝计划");
+  check(!workspace().outputProtocols?.length && workspace().worldbooks.length === 1 &&
+    workspace().worldbooks[0].entries[0].content === fixtureEntry.content, "Invalid plan changed a resource.");
+  reply = JSON.stringify(operations);
 
   await plan();
   await click("拒绝计划");

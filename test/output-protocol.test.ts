@@ -154,6 +154,32 @@ test("failed, unapproved and stale operations leave the original snapshot intact
   assert.equal(sameProtocolWorkspace({ ...base, books: [...base.books] }, valid.before), false);
 });
 
+test("invalid operation discriminators report the item, wrong keys and supported operations without applying a batch", () => {
+  const cases: { operation: unknown; matches: RegExp[] }[] = [
+    { operation: {}, matches: [/操作 2 缺少操作类型字段「op」/] },
+    { operation: { type: "create_book", name: "错误字段" }, matches: [/缺少.*「op」/, /包含 「type」.*字段名/] },
+    { operation: { action: "create_book" }, matches: [/缺少.*「op」/, /包含 「action」.*字段名/] },
+    { operation: { type: "create_book", action: "create_book" }, matches: [/「type」、「action」/] },
+    { operation: { op: "createBook", action: "create_book" },
+      matches: [/实际收到 "createBook"/, /支持的操作：.*create_book.*card_rp/, /「action」.*字段名/] },
+    { operation: { op: null }, matches: [/实际收到 null/, /支持的操作：/] },
+    { operation: { op: { toString: 4 } }, matches: [/实际收到 \{"toString":4\}/, /支持的操作：/] },
+    { operation: { op: "constructor" }, matches: [/实际收到 "constructor"/, /支持的操作：/] },
+    { operation: { op: "create_book", type: "create_book", name: "仍然非法" }, matches: [/操作 2 包含不支持的操作字段/, /「type」.*字段名/] },
+    { operation: "create_book", matches: [/操作 2 需要 JSON 对象/] },
+  ];
+  for (const { operation, matches } of cases) {
+    const response = { operations: [{ op: "create_book", name: "暂存资源" }, operation] };
+    const before = JSON.stringify(response);
+    const plan = planProtocolOperations(response, base, authorized);
+    assert.equal(plan.errors.length, 1);
+    for (const expected of matches) assert.match(plan.errors[0], expected);
+    assert.equal(plan.after, base);
+    assert.deepEqual(plan.rows, []);
+    assert.equal(JSON.stringify(response), before);
+  }
+});
+
 test("workbench verifies actual captures and keeps normal and negative expectations independent", async () => {
   const { protocols: [protocol], library, cards } = planProtocolOperations(createStatusPlan(), base, authorized).after;
   const scripts = resolveWorkbenchTargets(library, cards, [{ kind: "group", id: library.groups[0].id },

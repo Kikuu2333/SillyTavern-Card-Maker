@@ -195,7 +195,7 @@ export default function App() {
         ))}
       </div>
       {page === "protocol" && protocolAi.review &&
-        <ProtocolReview plan={protocolAi.review} close={protocolAi.closeReview} confirm={protocolAi.confirm} />}
+        <ProtocolReview {...protocolAi.review} close={protocolAi.closeReview} confirm={protocolAi.confirm} />}
       {page === "regex" && regexAi.review && <RegexAiReviewDialog ai={regexAi} cards={character.cards ?? []} />}
     </div>
   );
