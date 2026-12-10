@@ -1,3 +1,4 @@
+import { ResourceTree } from "./ResourceTree";
 export function BatchItemPicker({ items, selection, onChange, label }: {
   items: { id: string; name: string; detail?: string }[];
   selection: Set<string>;
@@ -12,20 +13,14 @@ export function BatchItemPicker({ items, selection, onChange, label }: {
           onClick={() => onChange(new Set(items.map(({ id }) => id)))}>全选{label}</button>
         <button className="btn" disabled={!selection.size} onClick={() => onChange(new Set())}>清空{label}选择</button>
       </div>
-      <div className="max-h-44 space-y-1 overflow-y-auto rounded-md border border-border p-2">
-        {items.map(({ id, name, detail }) => (
-          <label key={id} className="flex cursor-pointer items-center gap-2 rounded px-2 py-1.5 text-sm hover:bg-panel-2">
-            <input type="checkbox" checked={selection.has(id)} onChange={(event) => {
-              const next = new Set(selection);
-              if (event.target.checked) next.add(id);
-              else next.delete(id);
-              onChange(next);
-            }} />
-            <span className="min-w-0 flex-1 truncate">{name}</span>
-            {detail && <span className="text-xs text-muted">{detail}</span>}
-          </label>
-        ))}
-      </div>
+      <ResourceTree label={"搜索" + label} storageKey={"batch:" + label}
+        nodes={items.map(({ id, name, detail }) => ({ id, key: id, label: name, search: detail }))}
+        channels={[{
+          label: "选择", selected: selection,
+          change: (keys, on) => onChange(new Set(on ? [...selection, ...keys] : [...selection].filter((key) => !keys.includes(key)))),
+        }]}
+        action={(node) => node.search && <span className="text-xs text-muted">{node.search}</span>} />
+
     </section>
   );
 }

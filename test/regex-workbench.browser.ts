@@ -113,7 +113,10 @@ async function run() {
   const controls = app.querySelector('[aria-label="统一正则测试工作台"]')!;
   check(controls.scrollWidth <= controls.clientWidth, "Test controls overflow the minimum desktop width");
   panel.style.width = "1350px";
-  await value("测试正则", "a", "select");
+  await click("测试正则");
+  const chooseScript = await until(() => [...app.querySelectorAll<HTMLInputElement>('input[type="radio"]')].find((item) =>
+    visible(item) && item.closest("label")?.textContent?.includes(a.script.scriptName)), "test script radio");
+  chooseScript.click();
   await value("测试原文", "raw");
   await click("运行测试");
   await until(() => input("替换后的文字")?.value === "First card" && outcome() === "当前配置的结果", "ordinary test result");
@@ -137,10 +140,14 @@ async function run() {
   await click("对比多个方案");
   for (const id of ["a", "html", "large"]) {
     await click("添加方案");
-    const selectors = [...app.querySelectorAll<HTMLSelectElement>('[aria-label="添加测试正则、组或角色卡"]')].filter(visible);
-    const select = selectors[selectors.length - 1];
-    select.value = "script:" + id;
-    select.dispatchEvent(new Event("change", { bubbles: true }));
+    const summaries = [...app.querySelectorAll<HTMLElement>("summary")].filter((item) =>
+      visible(item) && item.textContent?.trim() === "添加正则、正则组、角色卡或预设");
+    const summary = summaries[summaries.length - 1];
+    summary.click();
+    const name = ({ a: "First", html: "Second", large: "Third" } as Record<string, string>)[id];
+    const choice = await until(() => [...summary.parentElement!.querySelectorAll<HTMLInputElement>('input[type="checkbox"]')]
+      .find((item) => item.getAttribute("aria-label") === "加入队列 " + name), "comparison choice " + id);
+    choice.click();
   }
   await click("运行测试");
   let started = performance.now();
@@ -229,9 +236,10 @@ async function run() {
   await value("当前会话的参考范围", "full", "select");
   await click("关闭");
   await click("正则创作参考");
-  for (const label of ["角色字段 · Fixture Card / description", "正则组 · First group"]) {
-    const found = await until(() => [...app.querySelectorAll<HTMLLabelElement>("label")].find((item) =>
-      visible(item) && item.textContent?.trim() === label), "reference " + label);
+  await click("全部展开");
+  for (const label of ["参考 description", "参考 First group", "可编辑 " + a.script.scriptName]) {
+    const found = await until(() => [...app.querySelectorAll<HTMLInputElement>('input[type="checkbox"]')].find((item) =>
+      visible(item) && item.getAttribute("aria-label") === label), "reference " + label);
     found.click();
     await wait(35);
   }

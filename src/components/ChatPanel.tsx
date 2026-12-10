@@ -93,15 +93,7 @@ function fileName(name: string): string {
  * 会话侧栏（唯一一条窄栏）= 会话列表 + 消息导航横杠；
  * 预览浮窗 Portal 到 body，最高层级。
  */
-export default function ChatPanel({
-  page,
-  onOpenSettings,
-  controller,
-  extraContext,
-  requestAction,
-  awaitingReview,
-  extraUndo,
-}: {
+interface ChatPanelProps {
   page: PageMeta;
   onOpenSettings: () => void;
   controller?: ChatPanelController;
@@ -109,7 +101,21 @@ export default function ChatPanel({
   requestAction?: string;
   awaitingReview?: boolean;
   extraUndo?: { depth: number; fn(): void };
-}) {
+  authorizedRetry?: { sessionId: string; token: string; instruction: string };
+  consumeRetry?(token: string): void;
+}
+
+export default function ChatPanel(props: ChatPanelProps & { chat?: ReturnType<typeof useChat> }) {
+  return props.chat ? <ChatPanelContent {...props} chat={props.chat} /> : <DefaultChatPanel {...props} />;
+}
+
+function DefaultChatPanel(props: ChatPanelProps) {
+  const chat = useChat(props.page.id as FeatureKey);
+  return <ChatPanelContent {...props} chat={chat} />;
+}
+
+function ChatPanelContent({ page, onOpenSettings, controller, extraContext, requestAction, awaitingReview, extraUndo,
+  chat, authorizedRetry, consumeRetry }: ChatPanelProps & { chat: ReturnType<typeof useChat> }) {
   const feature = page.id as FeatureKey;
   const {
     apiProfiles,
@@ -149,7 +155,7 @@ export default function ChatPanel({
     newSession,
     selectSession,
     deleteSession,
-  } = useChat(feature);
+  } = chat;
   const [input, setInput] = useState("");
   const [notice, setNotice] = useState("");
   const [promptOpen, setPromptOpen] = useState(false);
@@ -323,7 +329,7 @@ export default function ChatPanel({
     ];
   }, [controller, customPrompts, feature, sources, references, editingBook, authoring.bodies, extraContext]);
 
-  const applyStructured = (raw: string, mode: "generate" | "modify"): FinalizeResult => {
+  const applyStructured = (raw: string, mode: "generate" | "modify", sessionId: string): FinalizeResult => {
     if (!controller) return { message: raw };
     const obj = tryParseJsonObject(raw);
     if (!obj) {
@@ -332,7 +338,7 @@ export default function ChatPanel({
         error: true,
       };
     }
-    const res = controller.applyAiJson(obj, mode, raw);
+    const res = controller.applyAiJson(obj, mode, raw, sessionId);
     return {
       message: res.ok ? res.message : `${res.message}\n\n${raw.slice(0, 2000)}`,
       error: !res.ok,
@@ -367,7 +373,7 @@ export default function ChatPanel({
     const accepted = send(items, sel.profile, sel.model, {
       system: buildSystem(mode),
       effort,
-      finalize: mode === "modify" && controller ? (raw) => applyStructured(raw, "modify") : undefined,
+      finalize: mode === "modify" && controller ? (raw, sessionId) => applyStructured(raw, "modify", sessionId) : undefined,
     });
     if (accepted) {
       setInput("");
@@ -389,7 +395,7 @@ export default function ChatPanel({
       !window.confirm("重新生成会替换当前表单内容，是否继续？")) return;
     const options = {
       system: buildSystem("generate"), effort,
-      finalize: (raw: string) => applyStructured(raw, "generate"),
+      finalize: (raw: string, sessionId: string) => applyStructured(raw, "generate", sessionId),
     };
     userToggledRef.current.clear();
     const accepted = items.length
@@ -403,12 +409,29 @@ export default function ChatPanel({
     }
   };
 
+  const retried = useRef("");
+  useEffect(() => {
+    if (!authorizedRetry || authorizedRetry.sessionId !== activeSessionId || streaming || awaitingPlan ||
+      retried.current === authorizedRetry.token) return;
+    retried.current = authorizedRetry.token;
+    const selection = resolveSelection();
+    const accepted = selection && checkWorkspace() && send([
+      { role: "user", content: authorizedRetry.instruction, id: genId() },
+    ], selection.profile, selection.model, {
+      system: buildSystem("generate"),
+      effort,
+      finalize: (raw, sessionId) => applyStructured(raw, "generate", sessionId),
+    });
+    if (!accepted) flashNotice("未重新生成计划。请检查模型及上下文设置，再次发起创作。");
+    consumeRetry?.(authorizedRetry.token);
+  });
+
   const retryOptions = () => {
     const mode = editingBook ? sendMode : "chat";
     return {
       effort,
       system: buildSystem(mode),
-      finalize: mode === "modify" && controller ? (raw: string) => applyStructured(raw, mode) : undefined,
+      finalize: mode === "modify" && controller ? (raw: string, sessionId: string) => applyStructured(raw, mode, sessionId) : undefined,
     };
   };
 

@@ -509,3 +509,12 @@ Windows x64 NSIS 随 PR 的 Windows 工作流构建。Windows 安装、真实模
 8. 将文件导入 SillyTavern 和华灯，在真实聊天触发世界书并验证显示层及 AI 层。华灯的宏兼容仍由客户端行为决定。通用协议内没有写入华灯特有的简写。外来 JavaScript、MVU、EJS 和酒馆助手运行时沿用原有边界。
 
 自动回归命令为 pnpm test:output-protocol 和 pnpm test:output-protocol-browser。Windows 工作流在产出 NSIS 前运行上述两套测试及全部既有回归。
+
+## 第二阶段 2.4 维护与验收记录
+
+- 预设用顶层 `extensions.regex_scripts`。提取记录来源预设和内嵌索引，脚本资源与角色卡来源独立。保留原扩展，以便导出原件。关联与测试共用解组、去重及执行顺序。合并导出以最新脚本替换已提取的原槽位。
+- SillyTavern `82b64a4` 从当前预设的扩展字段读取预设级数组，执行取决于客户端是否允许此预设的正则。华灯 `e5006f3` 的 JSON 预设导入同样读取该数组，但将它归入本地 `PRESET` 分组。同名更新分组成员，新组的总开关默认关闭。原生转换主要映射用户输入和 AI 输出，空位置会映射到这两者。同时启用两种 only 时优先提示词，深度空值映射为 0。转换不保留脚本 ID、`trimStrings`、`substituteRegex` 或 `runOnEdit`。华灯 `SpresetParse` 中的 `regexes` 和 `regexScripts` 等键用于读取启用绑定信息，制卡器保留该数据。 [SillyTavern 预设正则读取](https://github.com/SillyTavern/SillyTavern/blob/82b64a45c34facbc98ff4b9f33c067d3ccab6a17/public/scripts/extensions/regex/engine.js#L109-L155) · [华灯预设正则提取](https://github.com/MiaoWuNYA/rikkahub-sillytavern-android/blob/e5006f36cf50451c1598f922cc0eacca40b04ac6/app/src/main/java/me/rerere/rikkahub/data/export/ExportSerializer.kt#L493-L552) · [华灯预设分组写入](https://github.com/MiaoWuNYA/rikkahub-sillytavern-android/blob/e5006f36cf50451c1598f922cc0eacca40b04ac6/app/src/main/java/me/rerere/rikkahub/data/st/preset/StPresetBundleCompat.kt#L60-L88)
+- 会话引用保存在创作会话中。额外授权在只读草稿上收集，验证所有操作后才可发起授权。新增授权会重新校验。未发送正文时，由用户选择授权读取并重新生成。实际提交仍经过差异审核和工作区比较。
+- 模拟对话记录存于独立的工作区字段。处理管线复用正则 Worker、消息层及提示词层管线和隔离的玩家预览。手动规则注入和发送上下文可在单轮中核对。测试使用合成资源，已有正式资源仅在用户确认协同计划后修改。
+
+验收时运行 `pnpm test:phase-24`、`pnpm test:phase-24-browser` 和现有回归。可给浏览器测试设置 `STCM_TEST_LOCAL_MODEL` 指向本地 OpenAI Compatible 测试端点，由本地模型执行模拟请求。Windows 运行产物名称为 `SillyTavern-Card-Maker-Windows-x64`。安装后分别在 SillyTavern 与华灯导入保留、合并、替换三个文件，核对启用、顺序及客户端映射，再复测规范、漏项、陌生字段和多条私信。

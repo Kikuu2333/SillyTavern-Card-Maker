@@ -1,5 +1,7 @@
+import { ResourceTree } from "../../components/ResourceTree";
+import { selectableFolderNodes } from "../../components/resourceTreeData";
 import type { WorldBook } from "../../types/worldbook";
-import { WorldBookDialog, formatFolderPath } from "./WorldBookDialog";
+import { WorldBookDialog } from "./WorldBookDialog";
 import { indexWorldBook } from "./folders";
 import type { WorldBookAuthoringOptions } from "./aiOperations";
 
@@ -22,17 +24,8 @@ export function WorldBookAuthoringDialog({ book, value, update, close }: {
             <option value="root">放入根目录</option>
           </select>
         </label>
-        {value.placement === "folder" && <label className="block">
-          <span className="label">目标文件夹</span>
-          <select className="input" value={value.folderId ?? ""} onChange={(event) => update({ ...value, folderId: event.target.value || null })}>
-            <option value="" disabled>请选择一个已有文件夹</option>
-            {value.folderId && !index.foldersById.has(value.folderId) &&
-              <option value={value.folderId} disabled>原文件夹已失效</option>}
-            {[...index.walk(null)].map(({ folder }) => <option key={folder.id} value={folder.id}>
-              {formatFolderPath(index.folderPath(folder.id))} · {folder.id}
-            </option>)}
-          </select>
-        </label>}
+        {value.placement === "folder" && <ResourceTree label="搜索目标文件夹" storageKey="worldbook-authoring-destination"
+          nodes={selectableFolderNodes(index)} single={{ selected: value.folderId ?? "", change: (id) => update({ ...value, folderId: id }) }} />}
         <label className="flex items-center gap-2">
           <input type="checkbox" checked={value.allowCreateFolders}
             onChange={(event) => update({ ...value, allowCreateFolders: event.target.checked })} />

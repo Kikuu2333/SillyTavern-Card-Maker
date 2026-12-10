@@ -2,6 +2,7 @@ import { createContext, useContext, useEffect, useLayoutEffect, useRef, useState
 import { loadWorkspace, updateWorkspace, type Workspace } from "../../storage/workspace";
 import { useWorkspace } from "../../storage/workspaceContext";
 import type { OutputProtocol } from "../../types/protocol";
+import { usePresetCtx } from "../preset/presetContext";
 import { useCharacterCtx } from "../character/characterContext";
 import { useRegexLibrary } from "../regex/regexContext";
 import { useWorldBookCtx } from "../worldbook/worldbookContext";
@@ -18,9 +19,10 @@ function useProtocolState() {
   const character = useCharacterCtx();
   const worldbook = useWorldBookCtx();
   const regex = useRegexLibrary();
+  const { presets } = usePresetCtx();
   const { links } = useWorkspace();
-  const value: ProtocolWorkspace | undefined = ready && character.cards && worldbook.books && regex.ready
-    ? { protocols, cards: character.cards, books: worldbook.books, library: regex.library, links } : undefined;
+  const value: ProtocolWorkspace | undefined = ready && character.cards && worldbook.books && regex.ready && presets
+    ? { protocols, cards: character.cards, books: worldbook.books, library: regex.library, links, presets } : undefined;
   const live = useRef(value);
   useLayoutEffect(() => { live.current = value; });
   useEffect(() => {
@@ -33,14 +35,16 @@ function useProtocolState() {
     return () => { active = false; };
   }, []);
 
-  function persist(patch: Partial<Workspace>) {
+  function persist(patch: Partial<Workspace>, saved?: () => void) {
     setError("");
+    let failed = false;
     void updateWorkspace(patch, (reason) => {
+      failed = true;
       setError("工作区保存失败。当前整批修改仍留在内存中，可重试保存。 " + String(reason));
-    });
+    }).then(() => { if (!failed) saved?.(); });
   }
 
-  function adopt(before: ProtocolWorkspace, after: ProtocolWorkspace) {
+  function adopt(before: ProtocolWorkspace, after: ProtocolWorkspace, saved?: () => void) {
     const patch: Partial<Workspace> = {};
     if (before.protocols !== after.protocols) patch.outputProtocols = after.protocols;
     if (before.books !== after.books) {
@@ -53,21 +57,21 @@ function useProtocolState() {
     }
     if (before.library !== after.library) patch.regexLibrary = after.library;
     live.current = after;
-    persist(patch);
+    persist(patch, saved);
     if (patch.outputProtocols) setProtocols(patch.outputProtocols);
     if (patch.worldbooks) worldbook.replaceBooks(after.books);
     if (patch.characters) character.replaceCards(after.cards);
     if (patch.regexLibrary) regex.updateLibrary(() => after.library, "together");
   }
 
-  function apply(plan: ProtocolPlan, undoable = true) {
+  function apply(plan: ProtocolPlan, undoable = true, saved?: () => void) {
     const current = live.current;
     if (!current || !sameProtocolWorkspace(current, plan.before)) {
       setNotice("计划所依据的资源或关系已变化。请重新生成计划。");
       return false;
     }
-    if (plan.errors.length || !plan.rows.length) return false;
-    adopt(current, plan.after);
+    if (plan.errors.length || plan.authorization?.length || !plan.rows.length) return false;
+    adopt(current, plan.after, saved);
     if (undoable) {
       undo.current = [...undo.current.slice(-19), plan];
       setUndoDepth(undo.current.length);

@@ -1,4 +1,6 @@
 import { isRegexScript, normalizeRegexScript } from "../../sillytavern/regex";
+import type { Preset } from "../../types/preset";
+import { packagePresetRegex } from "../preset/presetRegex";
 import type { CharacterCard } from "../../types/character";
 import type { RegexLibrary, RegexScript, RegexTestOptions, RegexTestResult, RegexTestTarget } from "../../types/regex";
 import { packageCharacterRegex, resolveRegexAssociations } from "./characterRegex";
@@ -31,20 +33,24 @@ type RunRegex = (script: RegexScript, input: string, options: RegexTestOptions, 
   signal?: AbortSignal) => Promise<RegexTestResult>;
 
 export function resolveWorkbenchTargets(
-  library: RegexLibrary, cards: readonly CharacterCard[], targets: readonly RegexTestTarget[],
+  library: RegexLibrary, cards: readonly CharacterCard[], targets: readonly RegexTestTarget[], presets: readonly Preset[] = [],
 ): WorkbenchScript[] {
   const groups = new Map(library.groups.map((group) => [group.id, group]));
   const byCard = new Map(cards.map((card) => [card.id, card]));
+  const byPreset = new Map(presets.map((preset) => [preset.id, preset]));
   const result = new Map<string, WorkbenchScript>();
   for (const target of targets) {
     const key = target.kind + ":" + target.id;
-    if (target.kind === "card") {
-      const card = byCard.get(target.id);
-      if (!card) {
-        result.set(key, { key, name: target.id, source: "角色卡", error: "角色卡已不存在。" });
+    if (target.kind === "card" || target.kind === "preset") {
+      const card = target.kind === "card" ? byCard.get(target.id) : undefined;
+      const preset = target.kind === "preset" ? byPreset.get(target.id) : undefined;
+      const entity = card ?? preset;
+      const label = target.kind === "card" ? "角色卡" : "预设";
+      if (!entity) {
+        result.set(key, { key, name: target.id, source: label, error: label + "已不存在。" });
         continue;
       }
-      const { value, rows } = packageCharacterRegex(card, library);
+      const { value, rows } = card ? packageCharacterRegex(card, library) : packagePresetRegex(preset!, library);
       const scripts = Array.isArray(value) ? value : [];
       for (const [index, row] of rows.entries()) {
         const scriptKey = row.resourceId ? "script:" + row.resourceId : key + ":" + row.key;
@@ -53,7 +59,7 @@ export function resolveWorkbenchTargets(
         const script = isRegexScript(data) ? normalizeRegexScript(data) : undefined;
         result.set(scriptKey, {
           key: scriptKey, resourceId: row.resourceId, name: row.name, script,
-          source: card.name + (row.original ? " · 原内嵌" : " · 角色卡关联"),
+          source: entity.name + (row.original ? " · 原内嵌" : " · " + label + "关联"),
           error: script ? undefined : "内嵌脚本格式无效。",
         });
       }

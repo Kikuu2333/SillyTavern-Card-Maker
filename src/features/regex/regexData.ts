@@ -21,7 +21,7 @@ export function createRegexResource(
 }
 
 export function copyRegexResource(resource: RegexResource): RegexResource {
-  const { embeddedFromCardId: _card, embeddedIndex: _index, ...copy } = resource;
+  const { embeddedFromCardId: _card, embeddedFromPresetId: _preset, embeddedIndex: _index, ...copy } = resource;
   return {
     ...copy, id: genId(), displayOrder: undefined,
     script: { ...resource.script, id: genId(), scriptName: (resource.script.scriptName || "未命名正则") + " (副本)" },
@@ -69,6 +69,7 @@ export function normalizeRegexLibrary(value: unknown): RegexLibrary {
       folderId: hasId(entry.folderId) && folderIds.has(entry.folderId) ? entry.folderId : null,
       displayOrder: typeof entry.displayOrder === "number" ? entry.displayOrder : undefined,
       embeddedFromCardId: hasId(entry.embeddedFromCardId) ? entry.embeddedFromCardId : undefined,
+      embeddedFromPresetId: hasId(entry.embeddedFromPresetId) ? entry.embeddedFromPresetId : undefined,
       embeddedIndex: typeof entry.embeddedIndex === "number" && Number.isInteger(entry.embeddedIndex) &&
         entry.embeddedIndex >= 0 ? entry.embeddedIndex : undefined,
       samples: items(entry.samples).map(readSample),

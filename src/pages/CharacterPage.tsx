@@ -1,3 +1,4 @@
+import { ResourceSelect } from "../components/ResourceSelect";
 import { CardRpAssociations } from "../features/protocol/ProtocolAssociations";
 import { CardRegexAssociations } from "../features/regex/CardRegexAssociations";
 import { cardRegexAssociations, getEmbeddedRegex, packageCharacterRegex, prepareEditableCharacterRegex } from "../features/regex/characterRegex";
@@ -35,10 +36,11 @@ const STATUS_LABEL = {
   modified: "已修改",
 } as const;
 
-export default function CharacterPage({ onEditWorldBook, onEditRegex, onTestRegex }: {
+export default function CharacterPage({ onEditWorldBook, onEditRegex, onTestRegex, simulate }: {
   onEditWorldBook(id: string): void;
   onEditRegex(id: string): void;
   onTestRegex(id: string): void;
+  simulate(id: string): void;
 }) {
   const {
     cards,
@@ -234,18 +236,8 @@ export default function CharacterPage({ onEditWorldBook, onEditRegex, onTestRege
         <button className="btn" onClick={addCard} title="新建角色卡（不删除已有卡）">
           新建
         </button>
-        <select
-          className="max-w-[200px] truncate rounded-md border border-border bg-panel-2 px-2 py-1.5 text-sm font-medium text-text"
-          value={activeCard.id}
-          onChange={(e) => selectCard(e.target.value)}
-          title="切换角色卡（新建不会删除已有卡片）"
-        >
-          {cards.map((c, i) => (
-            <option key={c.id} value={c.id}>
-              {cardLabel(c, i)}
-            </option>
-          ))}
-        </select>
+        <ResourceSelect label="切换角色卡" value={activeCard.id} onChange={selectCard}
+          nodes={cards.map((item, index) => ({ id: item.id, key: item.id, label: cardLabel(item, index) }))} />
         <span className="rounded bg-panel-2 px-2 py-0.5 text-xs text-muted">
           {STATUS_LABEL[status]}
         </span>
@@ -343,6 +335,7 @@ export default function CharacterPage({ onEditWorldBook, onEditRegex, onTestRege
               </div>
             )}
           </section>
+          <button className="btn" onClick={() => simulate(card.id)}>使用这张角色卡模拟 RP</button>
           <CardRpAssociations card={card} update={(rpResources) => updateActive({ rpResources })} />
           <CardRegexAssociations key={card.id} card={card} library={library} ready={regexReady}
             edit={onEditRegex} test={() => onTestRegex(card.id)}

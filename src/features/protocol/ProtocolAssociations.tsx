@@ -1,3 +1,6 @@
+import { ResourceTree } from "../../components/ResourceTree";
+import type { ResourceNode } from "../../components/resourceTreeData";
+import { authoringResourceNodes } from "../chat/authoringResourceTree";
 import { useState } from "react";
 import type { CharacterCard, CharacterRpResources } from "../../types/character";
 import type { OutputField, RegexProtocolBinding } from "../../types/protocol";
@@ -11,20 +14,17 @@ import { protocolInstructions } from "./protocolFormat";
 
 type Choice = { id: string; name: string };
 
-function AssociationPicker({ label, ids, choices, help, change }: {
-  label: string; ids: string[]; choices: Choice[]; help?: string; change(ids: string[]): void;
+function AssociationPicker({ label, ids, choices, help, change, nodes }: {
+  label: string; ids: string[]; choices: Choice[]; nodes?: ResourceNode[]; help?: string; change(ids: string[]): void;
 }) {
   const names = new Map(choices.map(({ id, name }) => [id, name]));
-  const remaining = choices.filter(({ id }) => !ids.includes(id));
-  return <div className="space-y-1">
-    <label className="block text-xs"><span className="label">{label}</span>
-      <select className="input max-w-xl" value="" disabled={!remaining.length} onChange={(event) => {
-        if (event.target.value) change([...ids, event.target.value]);
-      }}>
-        <option value="">{choices.length ? "选一项加入" : "暂无可选资源"}</option>
-        {remaining.map(({ id, name }) => <option key={id} value={id}>{name || "未命名"}</option>)}
-      </select>
-    </label>
+  return <details className="space-y-1 rounded border border-border p-2">
+    <summary className="cursor-pointer text-xs font-medium">{label}（{ids.length}）</summary>
+    <ResourceTree label={"搜索" + label} storageKey={"protocol-association:" + label}
+      nodes={nodes ?? choices.map(({ id, name }) => ({ id, key: id, label: name || "未命名" }))}
+      channels={[{ label: "关联", selected: new Set(ids), batch: true,
+        change: (keys, on) => change(on ? [...new Set([...ids, ...keys])] : ids.filter((id) => !keys.includes(id))),
+      }]} />
     {help && <p className="text-xs text-muted">{help}</p>}
     {ids.length > 0 && <ul className="flex flex-wrap gap-2">
       {ids.map((id) => <li className="flex max-w-full items-center gap-1 rounded bg-panel-2 px-2 py-1 text-xs" key={id}>
@@ -33,7 +33,7 @@ function AssociationPicker({ label, ids, choices, help, change }: {
           onClick={() => change(ids.filter((item) => item !== id))}>×</button>
       </li>)}
     </ul>}
-  </div>;
+  </details>;
 }
 
 export function ProtocolPicker({ label = "关联输出协议", ids, help, change }: {
@@ -125,6 +125,10 @@ export function CardRpAssociations({ card, update }: { card: CharacterCard; upda
   const { value } = useProtocols();
   if (!value) return null;
   const rp = card.rpResources ?? { protocolIds: [], worldBookIds: [], regex: [] };
+  const regexChoices = [
+    ...value.library.groups.map(({ id, name }) => ({ kind: "group" as const, id, name: "组 · " + name })),
+    ...value.library.entries.map(({ id, script }) => ({ kind: "script" as const, id, name: "正则 · " + script.scriptName })),
+  ];
   return <section className="card space-y-3 p-3" aria-label="RP 设计关联">
     <h2 className="text-sm font-semibold">角色扮演配套资源</h2>
     <p className="text-xs text-muted">需要把同一套角色玩法的资源记在一起时，在下方加入。要把资源真正写入卡文件，请在「导出角色卡」里选择。</p>
@@ -133,10 +137,11 @@ export function CardRpAssociations({ card, update }: { card: CharacterCard; upda
     <AssociationPicker label="配套世界书" ids={rp.worldBookIds} choices={value.books}
       change={(worldBookIds) => update({ ...rp, worldBookIds })} />
     <AssociationPicker label="配套正则组和独立正则" ids={rp.regex.map(({ kind, id }) => kind + ":" + id)}
-      choices={[
-        ...value.library.groups.map(({ id, name }) => ({ id: "group:" + id, name: "组 · " + name })),
-        ...value.library.entries.map(({ id, script }) => ({ id: "script:" + id, name: "正则 · " + script.scriptName })),
-      ]} change={(ids) => update({ ...rp, regex: ids.map((key) =>
+      choices={regexChoices.map(({ kind, id, name }) => ({ id: kind + ":" + id, name }))}
+      nodes={authoringResourceNodes(regexChoices.map(({ kind, id, name }) =>
+        ({ kind, key: JSON.stringify([kind, id]), label: name })), value.library).map((node) => ({
+          ...node, key: node.key ? (JSON.parse(node.key) as string[]).join(":") : undefined,
+        }))} change={(ids) => update({ ...rp, regex: ids.map((key) =>
         key.startsWith("group:") ? { kind: "group", id: key.slice(6) } : { kind: "script", id: key.slice(7) }) })} />
   </section>;
 }

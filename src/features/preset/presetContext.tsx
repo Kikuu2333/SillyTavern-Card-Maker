@@ -15,7 +15,7 @@ import {
   type Preset,
   type PresetPrompt,
 } from "../../types/preset";
-import { parsePreset, promptPatchFromAi } from "../../sillytavern/preset";
+import { promptPatchFromAi } from "../../sillytavern/preset";
 import { loadWorkspace, updateWorkspace } from "../../storage/workspace";
 import { genId } from "../../utils/id";
 import { chatStream } from "../../ai/chat";
@@ -26,6 +26,10 @@ import {
   presetPromptModifyPrompt,
 } from "../../ai/prompts";
 import { tryParseJsonObject } from "../../utils/json";
+import type { RegexAssociation, RegexResource } from "../../types/regex";
+import { normalizeRegexAssociations } from "../regex/characterRegex";
+import { useRegexLibrary } from "../regex/regexContext";
+import { prepareEditablePresetRegex } from "./presetRegex";
 import { useWorkspace } from "../../storage/workspaceContext";
 import type {
   ApplyResult,
@@ -49,7 +53,10 @@ interface PresetCtx {
   removePrompts(ids: Set<string>): void;
   duplicatePrompts(ids: Set<string>): void;
   movePrompt(id: string, dir: -1 | 1): void;
-  importFromText(text: string): void;
+  importPreset(preset: Preset, extract: boolean, replace?: Preset): boolean;
+  extractRegex(): void;
+  saveRegexAssociations(associations: RegexAssociation[], copies: RegexResource[]): void;
+  error: string;
   controller: ChatPanelController;
   modifyPromptContent(id: string, instruction: string): Promise<ApplyResult>;
   undoDepth: number;
@@ -93,6 +100,10 @@ function normalize(input: unknown): Preset {
     o.extra && typeof o.extra === "object" && !Array.isArray(o.extra)
       ? (o.extra as Record<string, unknown>)
       : {};
+  preset.originalPromptOrder = Array.isArray(o.originalPromptOrder) ? o.originalPromptOrder : undefined;
+  preset.regexAssociations = normalizeRegexAssociations(o.regexAssociations);
+  preset.embeddedRegexIds = Array.isArray(o.embeddedRegexIds)
+    ? o.embeddedRegexIds.map((id) => typeof id === "string" ? id : null) : undefined;
   return preset;
 }
 
@@ -100,6 +111,8 @@ export function PresetProvider({ children }: { children: ReactNode }) {
   const [presets, setPresets] = useState<Preset[] | null>(null);
   const [activeId, setActiveId] = useState<string | null>(null);
   const [savedAt, setSavedAt] = useState<Date | null>(null);
+  const [error, setError] = useState("");
+  const regex = useRegexLibrary();
   const [undoDepth, setUndoDepth] = useState(0);
   const undoStackRef = useRef<{ presetId: string; preset: Preset }[]>([]);
   const loadedRef = useRef(false);
@@ -224,19 +237,40 @@ export function PresetProvider({ children }: { children: ReactNode }) {
       return next;
     });
 
-  const importFromText = (text: string) => {
-    const imported = parsePreset(text);
-    if (!presets || !activePreset) {
-      setPresets([...(presets ?? []), imported]);
-      setActiveId(imported.id);
-      return;
-    }
-    setPresets(
-      presets.map((p) =>
-        p.id === activePreset.id ? { ...imported, id: p.id } : p,
-      ),
-    );
-  };
+  function commitRegexChange(preset: Preset, replace?: Preset, modify?: (library: ReturnType<typeof useRegexLibrary>["library"]) => ReturnType<typeof useRegexLibrary>["library"]) {
+    if (!presets || !regex.ready || (replace && !presets.includes(replace))) return false;
+    const library = modify ? regex.updateLibrary(modify, "together") : undefined;
+    const next = replace ? presets.map((item) => item.id === replace.id ? preset : item) : [...presets, preset];
+    window.clearTimeout(timerRef.current);
+    setPresets(next);
+    setActiveId(preset.id);
+    setError("");
+    let failed = false;
+    void updateWorkspace({ presets: next, activePresetId: preset.id, ...(library ? { regexLibrary: library } : {}) }, (reason) => {
+      failed = true;
+      setError("预设和正则保存失败：" + String(reason));
+    }).then(() => { if (!failed) setSavedAt(new Date()); });
+    return true;
+  }
+
+  function importPreset(imported: Preset, extract: boolean, replace?: Preset) {
+    const preset = { ...imported, id: replace?.id ?? imported.id };
+    if (!extract) return commitRegexChange(preset, replace);
+    const next = prepareEditablePresetRegex(preset, regex.library);
+    return commitRegexChange(next.preset, replace, () => next.library);
+  }
+
+  function extractRegex() {
+    if (!activePreset) return;
+    const next = prepareEditablePresetRegex(activePreset, regex.library);
+    if (next.count) commitRegexChange(next.preset, activePreset, () => next.library);
+  }
+
+  function saveRegexAssociations(regexAssociations: RegexAssociation[], copies: RegexResource[]) {
+    if (!activePreset) return;
+    commitRegexChange({ ...activePreset, regexAssociations }, activePreset,
+      copies.length ? (library) => ({ ...library, entries: [...library.entries, ...copies] }) : undefined);
+  }
 
   const controller: ChatPanelController = useMemo(
     () => ({
@@ -379,7 +413,7 @@ export function PresetProvider({ children }: { children: ReactNode }) {
     removePrompts,
     duplicatePrompts,
     movePrompt,
-    importFromText,
+    importPreset, extractRegex, saveRegexAssociations, error,
     controller,
     modifyPromptContent,
     undoDepth,

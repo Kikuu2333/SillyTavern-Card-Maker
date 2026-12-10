@@ -1,3 +1,5 @@
+import { ResourceTree } from "./ResourceTree";
+import { resourceNodeId } from "./resourceTreeData";
 import { useWorkspace } from "../storage/workspaceContext";
 import type { LinkRef } from "../storage/workspace";
 import { useCharacterCtx } from "../features/character/characterContext";
@@ -17,7 +19,7 @@ export default function LinkPanel({
   selfLabel: string;
   onClose: () => void;
 }) {
-  const { links, toggleLink, isLinked } = useWorkspace();
+  const { links, saveLinks, isLinked } = useWorkspace();
   const character = useCharacterCtx();
   const worldbook = useWorldBookCtx();
   const preset = usePresetCtx();
@@ -81,40 +83,27 @@ export default function LinkPanel({
             会自动收到关联内容的概要，避免设定冲突、保持一致。
             （同类对象之间不绑定）
           </p>
-          {groups.map((g) => (
-            <div key={g.kind}>
-              <div className="label">{g.label}</div>
-              {g.items.length === 0 && (
-                <p className="text-xs text-muted/70">暂无可绑定的{g.label}</p>
-              )}
-              <div className="space-y-1">
-                {g.items.map((item) => {
-                  const checked = isLinked(self, { kind: g.kind, id: item.id });
-                  return (
-                    <label
-                      key={item.id}
-                      className={
-                        "flex cursor-pointer items-center gap-2 rounded-md border px-3 py-2 text-sm transition-colors " +
-                        (checked
-                          ? "border-accent/60 bg-accent/10"
-                          : "border-border hover:bg-panel-2/60")
-                      }
-                    >
-                      <input
-                        type="checkbox"
-                        checked={checked}
-                        onChange={() =>
-                          toggleLink(self, { kind: g.kind, id: item.id })
-                        }
-                      />
-                      <span className="min-w-0 flex-1 truncate">{item.label}</span>
-                      {checked && <span className="text-xs text-accent">已联动</span>}
-                    </label>
-                  );
-                })}
-              </div>
-            </div>
-          ))}
+          <ResourceTree label="搜索联动资源" storageKey={"links:" + self.kind}
+            nodes={groups.flatMap((group) => {
+              const root = resourceNodeId("link", group.kind);
+              return [{ id: root, label: group.label }, ...group.items.map(({ id, label }) => ({
+                id: resourceNodeId(group.kind, id), parent: root, key: resourceNodeId(group.kind, id), label,
+              }))];
+            })}
+            channels={[{ label: "联动", batch: true,
+              selected: new Set(groups.flatMap((group) => group.items.filter(({ id }) => isLinked(self, { kind: group.kind, id }))
+                .map(({ id }) => resourceNodeId(group.kind, id)))),
+              change: (keys, on) => {
+                const refs = keys.map((key) => {
+                  const [kind, id] = JSON.parse(key) as [LinkRef["kind"], string];
+                  return { kind, id };
+                });
+                const same = (a: LinkRef, b: LinkRef) => a.kind === b.kind && a.id === b.id;
+                void saveLinks(on ? [...links, ...refs.filter((ref) => !isLinked(self, ref)).map((ref) => ({ a: self, b: ref }))] :
+                  links.filter(({ a, b }) => !refs.some((ref) => same(a, self) && same(b, ref) || same(b, self) && same(a, ref))));
+              },
+            }]} />
+
         </div>
       </div>
     </div>

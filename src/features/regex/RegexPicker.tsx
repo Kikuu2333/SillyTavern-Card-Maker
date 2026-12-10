@@ -1,6 +1,7 @@
-import { useDeferredValue, useMemo, useState } from "react";
+import { ResourceTree } from "../../components/ResourceTree";
+import { authoringResourceNodes } from "../chat/authoringResourceTree";
 import type { RegexLibrary } from "../../types/regex";
-import { matchesRegexSearch, reorderIds } from "./regexData";
+import { reorderIds } from "./regexData";
 
 export function regexLabel(name: string) {
   return name.trim() || "未命名正则";
@@ -46,59 +47,46 @@ export function RegexOrderList({ rows, label = "执行顺序", onMove, onRemove 
   );
 }
 
-export function RegexPicker({ library, ids, onChange, groupSelection, onCopy }: {
+export function RegexPicker({ library, ids, onChange, groupSelection, onCopy, storageKey = "regex-picker" }: {
   library: RegexLibrary;
   ids: string[];
   onChange(ids: string[]): void;
   groupSelection?: { ids: ReadonlySet<string>; add(id: string): void; clear(): void };
   onCopy?(ids: string[]): void;
+  storageKey?: string;
 }) {
-  const [search, setSearch] = useState("");
-  const term = useDeferredValue(search.trim().toLocaleLowerCase());
-  const entries = useMemo(() => library.entries.filter((entry) => matchesRegexSearch(entry, term)), [library.entries, term]);
-  const selected = new Set(ids);
+  const keyOf = (kind: "script" | "group", id: string) => JSON.stringify([kind, id]);
+  const selected = new Set(ids.map((id) => keyOf("script", id)));
+  for (const id of groupSelection?.ids ?? []) selected.add(keyOf("group", id));
+  const nodes = authoringResourceNodes([
+    ...library.entries.map(({ id, script }) => ({ key: keyOf("script", id), label: "正则 · " + regexLabel(script.scriptName), kind: "script" as const })),
+    ...(groupSelection ? library.groups.map(({ id, name }) => ({ key: keyOf("group", id), label: "正则组 · " + name, kind: "group" as const })) : []),
+  ], library);
   const add = (next: string[]) => onChange([...new Set([...ids, ...next])]);
-  return (
-    <div className="space-y-2">
-      <div className="flex flex-wrap items-center gap-2">
-        <input aria-label="搜索可选正则" placeholder="搜索名称、表达式或替换内容" className="input min-w-40 flex-1"
-          value={search} onChange={(event) => setSearch(event.target.value)} />
-        <button className="btn" disabled={entries.every(({ id }) => selected.has(id))}
-          onClick={() => add(entries.map(({ id }) => id))}>全选匹配项</button>
-        <button className="btn" disabled={!ids.length && !groupSelection?.ids.size}
-          onClick={() => groupSelection ? groupSelection.clear() : onChange([])}>清空</button>
-      </div>
-      <div className="max-h-40 space-y-1 overflow-y-auto rounded border border-border p-2">
-        {entries.length === 0 && <p className="text-xs text-muted">没有匹配的正则。</p>}
-        {entries.map(({ id, script }) => (
-          <div key={id} className="flex items-center gap-2">
-            <label className="flex min-w-0 flex-1 items-center gap-2 text-sm">
-              <input type="checkbox" checked={selected.has(id)} onChange={(event) =>
-                event.target.checked ? add([id]) : onChange(ids.filter((item) => item !== id))} />
-              <span className="truncate">{regexLabel(script.scriptName)}</span>
-            </label>
-            {onCopy && <button className="btn" onClick={() => onCopy([id])}>创建独立副本并关联</button>}
-          </div>
-        ))}
-      </div>
-      {groupSelection && library.groups.length > 0 && (
-        <details>
-          <summary className="cursor-pointer text-sm">选择正则组</summary>
-          <ul className="mt-1 max-h-36 space-y-1 overflow-y-auto">
-            {library.groups.map((group) => (
-              <li key={group.id} className="flex flex-wrap items-center gap-1 text-xs">
-                <span className="min-w-28 flex-1 break-words">{group.name} · {group.scriptIds.length} 条</span>
-                <button className="btn" disabled={groupSelection.ids.has(group.id)}
-                  onClick={() => groupSelection.add(group.id)}>动态引用组</button>
-                <button className="btn" disabled={group.scriptIds.every((id) => selected.has(id))}
-                  onClick={() => add(group.scriptIds)}>展开并逐条关联</button>
-                {onCopy && <button className="btn" disabled={!group.scriptIds.length}
-                  onClick={() => onCopy(group.scriptIds)}>创建独立副本并关联</button>}
-              </li>
-            ))}
-          </ul>
-        </details>
-      )}
-    </div>
-  );
+  const groups = new Map(library.groups.map((group) => [group.id, group]));
+  return <div className="space-y-2">
+    <ResourceTree label="搜索可选正则" storageKey={storageKey} nodes={nodes} channels={[{
+      label: "选择", selected, batch: true,
+      eligible: (key) => JSON.parse(key)[0] === "script",
+      change: (keys, on) => {
+        const incoming = new Set(keys.map((key) => JSON.parse(key)[1] as string));
+        if (on) add([...incoming]);
+        else onChange(ids.filter((id) => !incoming.has(id)));
+      },
+    }]} action={(node) => {
+      if (!node.key) return;
+      const [kind, id] = JSON.parse(node.key) as [string, string];
+      const group = groups.get(id);
+      if (kind === "group" && group && groupSelection) return <>
+        <button type="button" className="btn" disabled={groupSelection.ids.has(id)} onClick={() => groupSelection.add(id)}>动态引用组</button>
+        <button type="button" className="btn" disabled={group.scriptIds.every((id) => ids.includes(id))}
+          onClick={() => add(group.scriptIds)}>展开并逐条关联</button>
+        {onCopy && <button type="button" className="btn" disabled={!group.scriptIds.length}
+          onClick={() => onCopy(group.scriptIds)}>创建独立副本并关联</button>}
+      </>;
+      if (kind === "script" && onCopy) return <button type="button" className="btn" onClick={() => onCopy([id])}>创建独立副本并关联</button>;
+    }} />
+    <button type="button" className="btn" disabled={!selected.size}
+      onClick={() => groupSelection ? groupSelection.clear() : onChange([])}>清空</button>
+  </div>;
 }

@@ -7,6 +7,7 @@ import type { RegexAiTarget } from "./regexAiOperations";
 export const regexAiRules = [
   "返回单个 JSON 对象，可用 JSON 围栏。格式 {summary: 用途及预期行为, operations: [...], samples: [...]}。",
   "只有正则库可被编辑。世界书、输出协议、角色卡、工作区文档和参考数据仅供读取。不得以名称、索引、外部脚本 ID 或假造 ID 定位资源。",
+  "继续修改刚创建的资源时优先使用现有资料，缺少授权时不要新建重复项，也不得猜测未提供的正文。",
   "已有资源使用目录中的稳定工作区 ID。新资源 ID 由程序分配。使用可选 tempId 给本批刚创建的资源命名，之后以 {tempId: 名称} 引用。根目录为 null。",
   "操作依序执行。op 取 create_folder（name,parentId,tempId）、create_script（fields,folderId,tempId）、update_script（id,fields）、patch_text（id,field,before,after,可选 start）、move_script（id,folderId）、delete_script（id）、create_group（name,scriptIds,tempId）、set_group_members（id,scriptIds）、add_group_member 或 remove_group_member（id,scriptId）。",
   "create_script 的 fields 必填 scriptName, findRegex, replaceString, trimStrings, placement, disabled, markdownOnly, promptOnly, runOnEdit, substituteRegex, minDepth, maxDepth。查找可使用 /表达式/flags，替换支持 {{match}}、$0、$1、$<name>。trimStrings 是字面文本数组。",
@@ -17,7 +18,7 @@ export const regexAiRules = [
 ].join("\n");
 
 type Kind = "script" | "sample" | "group" | "template" | "card" | "field";
-export interface RegexReferenceItem { key: string; label: string; kind: Kind; members?: string[]; content(): unknown; }
+export interface RegexReferenceItem { key: string; label: string; kind: Kind; members?: string[]; category?: string; content(): unknown; }
 const reference = (kind: Kind, ids: string[], label: string, content: () => unknown): RegexReferenceItem =>
   ({ key: JSON.stringify([kind, ...ids]), kind, label, content });
 
@@ -34,7 +35,8 @@ export function listRegexReferences(library: RegexLibrary, cards: readonly Chara
       ...reference("group", [group.id], "正则组 · " + group.name, () => group),
       members: group.scriptIds.map((id) => JSON.stringify(["script", id])),
     })),
-    ...templates.map((template) => reference("template", [template.id], "公共模板 · " + template.name, () => template)),
+    ...templates.map((template) => ({ ...reference("template", [template.id], "公共模板 · " + template.name, () => template),
+      category: template.category })),
     ...cards.flatMap((card) => [
       reference("card", [card.id], "角色卡 · " + card.name, () => ({
         id: card.id, ...Object.fromEntries(CHARACTER_TEXT_FIELDS.map((field) => [field, card[field]])),
@@ -57,7 +59,10 @@ export function targetContext(library: RegexLibrary, target: RegexAiTarget, acti
   const current = active ? {
     id: active.id,
     fields: selection && !include ? undefined : {
-      ...active.script, replaceString: include ? active.script.replaceString : undefined,
+      ...active.script,
+      findRegex: target.scope === "configuration" || target.scope === "scriptName" || target.scope === "replaceString"
+        ? undefined : active.script.findRegex,
+      replaceString: include ? active.script.replaceString : undefined,
     },
     replacementLength: active.script.replaceString.length,
     protocolBindings: active.protocolBindings,

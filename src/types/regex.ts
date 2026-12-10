@@ -62,6 +62,7 @@ export interface RegexResource {
   folderId: FolderId;
   displayOrder?: number;
   embeddedFromCardId?: string;
+  embeddedFromPresetId?: string;
   embeddedIndex?: number;
   samples: RegexSample[];
   references?: RegexRelatedTarget[];
@@ -96,7 +97,7 @@ export interface RegexTextTemplate {
   updatedAt: number;
 }
 
-export type RegexTestTarget = { kind: "script" | "group" | "card"; id: string };
+export type RegexTestTarget = { kind: "script" | "group" | "card" | "preset"; id: string };
 export interface RegexScenario {
   id: string;
   name: string;

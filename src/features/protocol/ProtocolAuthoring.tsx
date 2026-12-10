@@ -1,4 +1,7 @@
 import { useEffect, useRef, useState } from "react";
+import { ResourceAuthorization } from "../../components/ResourceAuthorization";
+import { ResourceTree } from "../../components/ResourceTree";
+import { authoringResourceNodes } from "../chat/authoringResourceTree";
 import { ResourceRelationshipHelp } from "./ResourceRelationshipHelp";
 import { WorldBookDialog } from "../worldbook/WorldBookDialog";
 import { impacts, impactSummary } from "./protocolRelations";
@@ -9,13 +12,11 @@ import type { PlanResource, ProtocolPlan } from "./protocolPlan";
 
 type Authoring = ReturnType<typeof useProtocolAuthoring>;
 
-export function ProtocolAuthoringSettings({ ai }: { ai: Authoring }) {
+export function ProtocolAuthoringSettings({ ai, simulate, returnToSimulation }: { ai: Authoring; simulate(keys: string[]): void; returnToSimulation(): void }) {
   const [open, setOpen] = useState(false);
-  const [query, setQuery] = useState("");
-  const [onlySelected, setOnlySelected] = useState(false);
-  const { notice, error, retrySave } = useProtocols();
-  const items = ai.items.filter(({ key, label }) =>
-    (!onlySelected || ai.references.includes(key)) && (label + " " + key).toLowerCase().includes(query.trim().toLowerCase()));
+  const { notice, error, retrySave, value } = useProtocols();
+  const editable = new Set(ai.items.filter(({ kind }) => kind !== "template" && kind !== "sample").map(({ key }) => key));
+  const labels = new Map(ai.items.map(({ key, label }) => [key, label]));
   return <section className="space-y-2 border-b border-border px-3 py-2 text-xs" aria-label="协同创作设置">
     <h2 className="text-sm font-semibold">跨资源协同创作</h2>
     <p className="text-muted">需要一起修改协议、世界书或正则时，先选参考与可改资源，再描述目标并生成计划。</p>
@@ -32,6 +33,14 @@ export function ProtocolAuthoringSettings({ ai }: { ai: Authoring }) {
       <button className="btn" onClick={() => setOpen(true)}>协同参考与编辑范围</button>
       <span>{ai.references.length} 项参考 · {ai.allowed.length} 项可编辑</span>
     </div>
+    <label className="flex items-center gap-2"><input type="checkbox" checked={ai.autoInclude}
+      onChange={(event) => ai.setAutoInclude(event.target.checked)} />应用后将新建资源加入本会话</label>
+    {ai.evidence && <div className="flex flex-wrap items-center gap-2">
+      <span>已加入一轮模拟 RP 诊断和相关参考。编辑权限仍需单独确认。</span>
+      <button className="btn" onClick={returnToSimulation}>返回模拟 RP 复测</button>
+      <button className="btn" onClick={ai.clearEvidence}>移除此轮诊断</button>
+    </div>}
+    {ai.appliedKeys.length > 0 && <button className="btn" onClick={() => simulate(ai.appliedKeys)}>用已提交的资源模拟 RP</button>}
     {ai.result && <label>工作台结果「{ai.result.name}」 <select className="input" value={ai.resultMode}
       onChange={(event) => ai.setResultMode(event.target.value as typeof ai.resultMode)}>
       <option value="off">这次不发送</option><option value="summary">只发送测试摘要</option><option value="full">发送原文、结果和提取的文字</option>
@@ -40,26 +49,50 @@ export function ProtocolAuthoringSettings({ ai }: { ai: Authoring }) {
     {error && <p role="alert" className="text-danger">{error} <button className="btn" onClick={retrySave}>重试保存</button></p>}
     {open && <WorldBookDialog title="协同参考与编辑范围" close={() => setOpen(false)} wide>
       <div className="space-y-2">
-        <p className="text-xs text-muted">「参考」只让 AI 读资料。「可编辑」允许 AI 提出修改，实际写入仍需你的确认。选世界书目录可授权新增条目，要改旧条目请单独选中它。</p>
-        <input className="input" placeholder="搜索资源名称或编号" aria-label="搜索协同资源" value={query}
-          onChange={(event) => setQuery(event.target.value)} />
-        <label className="flex items-center gap-2"><input type="checkbox" checked={onlySelected}
-          onChange={(event) => setOnlySelected(event.target.checked)} />仅显示已选</label>
-        <ul className="max-h-[50vh] divide-y divide-border overflow-auto">
-          {items.map(({ key, label, kind }) => <li key={key} className="flex flex-wrap items-center gap-3 py-2" title={key}>
-            <span className="min-w-32 flex-1 break-words">{label}</span>
-            <label className="flex items-center gap-1"><input type="checkbox" checked={ai.references.includes(key)}
-              aria-label={"参考 " + label} onChange={() => ai.toggleReference(key)} />参考</label>
-            {kind !== "template" && kind !== "sample" &&
-              <label className="flex items-center gap-1"><input type="checkbox" checked={ai.allowed.includes(key)}
-                aria-label={"允许编辑 " + label} onChange={() => ai.toggleAllowed(key)} />可编辑</label>}
-          </li>)}
-          {!items.length && <li className="py-2 text-muted">暂无符合范围的资源。</li>}
-        </ul>
+        <p className="text-xs text-muted">参考授权读取。可编辑授权提出修改，写入仍需确认。世界书本身只提供目录或作为新增条目的目标。目录批量选择作用于当前子资源，括号内显示涉及的数量。</p>
+        {value && <ResourceTree label="搜索协同资源" storageKey="protocol-scope"
+          nodes={authoringResourceNodes(ai.items, value.library, value.books)}
+          channels={[
+            { label: "参考", selected: new Set(ai.references), batch: true,
+              aria: (node) => "参考 " + labels.get(node.key ?? ""),
+              change: (keys, on) => ai.changeScope("references", keys, on) },
+            { label: "可编辑", selected: new Set(ai.allowed), batch: true, eligible: (key) => editable.has(key),
+              aria: (node) => "允许编辑 " + labels.get(node.key ?? ""),
+              change: (keys, on) => ai.changeScope("editable", keys, on) },
+          ]} />}
         <button className="btn btn-primary" onClick={() => setOpen(false)}>完成选择</button>
       </div>
     </WorldBookDialog>}
   </section>;
+}
+
+const operationNames: Record<string, string> = {
+  update_protocol: "更新协议", delete_protocol: "删除协议", add_field: "新增字段", update_field: "更新字段",
+  remove_field: "删除字段", order_fields: "调整字段顺序", create_entry: "新增条目",
+  update_entry: "更新条目设置", patch_entry: "局部编辑正文", append_entry: "追加正文", delete_entry: "删除条目",
+  entry_protocols: "变更条目关联", generate_regex: "更新生成的正则", update_script: "更新正则设置",
+  patch_text: "局部修改正则", delete_script: "删除正则", script_protocols: "变更正则关联",
+  set_group_members: "调整组成员或顺序", group_protocols: "变更正则组关联", card_rp: "变更角色 RP 关联",
+  patch_card: "局部修改角色字段",
+};
+
+export function ProtocolAuthorization({ ai }: { ai: Authoring }) {
+  const plan = ai.review!.plan;
+  const requiresRead = ai.requests.some(({ needsRead }) => needsRead);
+  const impact = impactSummary(impacts(plan.before, ai.requests.map(({ kind, id, parentId }) => ({ kind: kind === "field" ? "card" : kind, id, parentId }))));
+  return <ResourceAuthorization title="协同计划需要额外授权" requiresRead={requiresRead}
+    authorize={ai.authorize} reject={ai.closeReview}>
+      {plan.summary && <p className="whitespace-pre-wrap break-words">{plan.summary}</p>}
+      <ul className="space-y-2">
+        {ai.requests.map(({ key, kind, label, operations, needsRead }) => <li key={key} className="rounded border border-border p-2">
+          <p>{protocolKindNames[kind]} · {label}</p>
+          <p>{operations.map((op) => operationNames[op] ?? "更新资源").join("、")}</p>
+          {needsRead && <p className="text-muted">上一次请求未发送此资源正文。</p>}
+        </li>)}
+      </ul>
+      {impact.length > 0 && <p>关联影响　{impact.join("；")}</p>}
+      {plan.destructive && <p className="text-danger">计划包含删除。写入前请核对关联和删除内容。</p>}
+  </ResourceAuthorization>;
 }
 
 const readable = (value: unknown) => value === undefined ? "—" : typeof value === "string" ? value : JSON.stringify(value, null, 2);
@@ -139,7 +172,7 @@ export function ProtocolReview({ plan, rawJson, close, confirm }: {
   const after = impacts(plan.after, plan.rows);
   const labels = [...new Set([...impactSummary(before), ...impactSummary(after)])];
   const shared = [...new Set([...before.cards, ...after.cards].map(({ id }) => id))].length > 1 ||
-    before.groups.length > 0 || before.entries.length > 1;
+    before.presets.length > 0 || after.presets.length > 0 || before.groups.length > 0 || before.entries.length > 1;
   const needsRisk = shared || plan.destructive || unreviewed.length > 0 || testFailed;
   return <WorldBookDialog title="协同操作计划" close={close} wide>
     <div className="space-y-3 text-sm">

@@ -1,3 +1,6 @@
+import { usePresetCtx } from "../features/preset/presetContext";
+import type { SimulationEvidence } from "../features/simulation/simulation";
+import type { useSimulation } from "../features/simulation/useSimulation";
 import { lazy, Suspense, useDeferredValue, useMemo, useState, type DragEvent } from "react";
 import { BatchExportDialog } from "../components/BatchExportDialog";
 import type { FolderId, WorldBookFolder } from "../types/worldbook";
@@ -20,12 +23,13 @@ import {
   regexBatchFiles, regexLibraryBackup, removeRegexResources, reorderIds, updateRegexResource,
 } from "../features/regex/regexData";
 
+const Simulation = lazy(() => import("../features/simulation/SimulationPanel").then((module) => ({ default: module.SimulationPanel })));
 const Workbench = lazy(() => import("../features/regex/RegexWorkbench").then((module) => ({ default: module.RegexWorkbench })));
 const RegexEditor = lazy(() => import("../features/regex/RegexEditor"));
 const folderDragType = "application/x-stcm-regex-folder";
 const entryDragType = "application/x-stcm-regex-entry";
 
-export default function RegexPage({ requestedId, onSelect, work, workspaceView, active, setWorkspaceView, refer, referProtocol, onPrecision, aiOpen, toggleAi }: {
+export default function RegexPage({ requestedId, onSelect, work, workspaceView, active, setWorkspaceView, refer, referProtocol, onPrecision, aiOpen, toggleAi, simulation, simOpen, openSimulation, repair }: {
   requestedId?: string;
   onSelect(id?: string): void;
   work: ReturnType<typeof useRegexWorkbench>;
@@ -37,9 +41,14 @@ export default function RegexPage({ requestedId, onSelect, work, workspaceView, 
   onPrecision(selection: RegexAiSelection): void;
   aiOpen: boolean;
   toggleAi(): void;
+  simulation: ReturnType<typeof useSimulation>;
+  simOpen: boolean;
+  openSimulation(groupId?: string): void;
+  repair(evidence: SimulationEvidence): void;
 }) {
   const { library, ready, error: saveError, updateLibrary } = useRegexLibrary();
   const { cards } = useCharacterCtx();
+  const { presets } = usePresetCtx();
   const [folderId, setFolderId] = useState<FolderId>(null);
   const [collapsed, setCollapsed] = useState<Set<string>>(new Set());
   const [selected, setSelected] = useState<Set<string>>(new Set());
@@ -69,7 +78,10 @@ export default function RegexPage({ requestedId, onSelect, work, workspaceView, 
     const groupIds = new Set([...changedGroupIds, ...affectedGroups.map(({ id }) => id)]);
     const affectedCards = (cards ?? []).filter((card) => cardRegexAssociations(card)?.some((ref) =>
       (ref.kind === "group" ? groupIds : ids).has(ref.id)));
+    const affectedPresets = (presets ?? []).filter(({ regexAssociations }) => regexAssociations?.some((ref) =>
+      (ref.kind === "group" ? groupIds : ids).has(ref.id)));
     return [
+      affectedPresets.length > 0 && "预设 " + affectedPresets.map(({ name }) => name || "未命名预设").join("、") + "。",
       affectedCards.length > 0 && "角色卡 " + regexImpactCardNames(affectedCards) + "。",
       affectedGroups.length > 0 && "正则组 " + affectedGroups.map((group) => group.name).join("、") + "。",
     ].filter(Boolean).join(" ");
@@ -112,7 +124,7 @@ export default function RegexPage({ requestedId, onSelect, work, workspaceView, 
   const remove = () => {
     if (!actionIds.size || !window.confirm(
       "删除 " + actionIds.size + " 条正则？" + impact(actionIds) +
-      " 已从角色卡提取的脚本可回退到原内嵌数据。",
+      " 已从角色卡或预设提取的脚本可回退到原内嵌数据。",
     )) return;
     updateLibrary((current) => removeRegexResources(current, actionIds));
     if (resource && actionIds.has(resource.id)) onSelect();
@@ -207,7 +219,13 @@ export default function RegexPage({ requestedId, onSelect, work, workspaceView, 
       </div>
       {(error || saveError || work.error) && <p role="alert" className="border-b border-border px-4 py-2 text-xs text-danger">{error || saveError || work.error}</p>}
       {notice && <p role="status" className="border-b border-border px-4 py-2 text-xs text-muted">{notice}</p>}
-      <div className={workspaceView ? "hidden" : "flex min-h-0 flex-1"}>
+      {simOpen && <Suspense fallback={<p className="p-3 text-xs text-muted">正在载入模拟 RP…</p>}>
+        <Simulation visible={active} simulation={simulation} work={work} close={() => setWorkspaceView(true)} repair={repair} />
+      </Suspense>}
+      {!simOpen && <div className="border-b border-border px-4 py-2">
+        <button className="btn" onClick={() => openSimulation()}>模拟 RP</button>
+      </div>}
+      <div className={workspaceView || simOpen ? "hidden" : "flex min-h-0 flex-1"}>
         <aside className="flex w-[32%] min-w-64 max-w-sm shrink-0 flex-col gap-3 overflow-y-auto border-r border-border bg-panel p-3">
           <input className="input" aria-label="搜索正则库" placeholder="搜索名称、表达式或替换内容"
             value={query} onChange={(event) => setQuery(event.target.value)} />
@@ -322,7 +340,7 @@ export default function RegexPage({ requestedId, onSelect, work, workspaceView, 
         </div>
       </div>
       {work.ready && <Suspense fallback={workspaceView ? <p className="m-4 text-sm text-muted">正在加载测试工作台…</p> : null}>
-        <Workbench work={work} library={library} cards={cards ?? []} visible={workspaceView} active={active} refer={refer} referProtocol={referProtocol} />
+        <Workbench work={work} library={library} cards={cards ?? []} visible={workspaceView && !simOpen} active={active} refer={refer} referProtocol={referProtocol} />
       </Suspense>}
       {folderAction && <FolderActions action={folderAction} index={index} close={() => setFolderAction(undefined)}
         entryLabel="正则" setAction={setFolderAction}
@@ -347,7 +365,7 @@ export default function RegexPage({ requestedId, onSelect, work, workspaceView, 
         reorder={(id, delta) => updateLibrary((current) => reorderFolder(current, id, delta))}
         reorderEntry={(id, direction) => updateLibrary((current) => reorderEntry(current, id, direction))}
         addEntry={addRegex} />}
-      {groupOpen && <RegexGroups onClose={() => setGroupOpen(false)} />}
+      {groupOpen && <RegexGroups onClose={() => setGroupOpen(false)} simulate={openSimulation} />}
       {batchOpen && <BatchExportDialog title="批量导出独立正则文件" count={actions.length}
         makeFiles={() => regexBatchFiles(actions)} onClose={() => setBatchOpen(false)} />}
     </div>

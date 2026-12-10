@@ -1,17 +1,21 @@
 import { useEffect, useState } from "react";
 import { PAGES, type PageId } from "./types";
+import { simulationKey, type SimulationSelection } from "./features/simulation/simulation";
+import { useSimulation } from "./features/simulation/useSimulation";
+import type { RegexTestTarget } from "./types/regex";
+import { useChat } from "./features/chat/useChat";
 import ChatPanel from "./components/ChatPanel";
 import CharacterPage from "./pages/CharacterPage";
 import WorldBookPage from "./pages/WorldBookPage";
 import PresetPage from "./pages/PresetPage";
 import ArchivePage from "./pages/ArchivePage";
 import RegexPage from "./pages/RegexPage";
-import { RegexAuthoringSettings, RegexAiReviewDialog } from "./features/regex/RegexAuthoring";
+import { RegexAuthoringSettings, RegexAiReviewDialog, RegexAuthorization } from "./features/regex/RegexAuthoring";
 import { useRegexAuthoring } from "./features/regex/useRegexAuthoring";
 import { useRegexWorkbench } from "./features/regex/useRegexWorkbench";
 import { useRegexLibrary } from "./features/regex/regexContext";
 import ProtocolPage from "./pages/ProtocolPage";
-import { ProtocolAuthoringSettings, ProtocolReview } from "./features/protocol/ProtocolAuthoring";
+import { ProtocolAuthoringSettings, ProtocolAuthorization, ProtocolReview } from "./features/protocol/ProtocolAuthoring";
 import { useProtocols } from "./features/protocol/protocolContext";
 import { useProtocolAuthoring } from "./features/protocol/useProtocolAuthoring";
 import SettingsPage from "./pages/SettingsPage";
@@ -34,9 +38,30 @@ export default function App() {
   const { savedAt: regexSavedAt, library: regexLibrary } = useRegexLibrary();
   const work = useRegexWorkbench();
   const protocols = useProtocols();
-  const protocolAi = useProtocolAuthoring(work);
-  const regexAi = useRegexAuthoring(work, character.cards ?? []);
-  const [workspaceView, setWorkspaceView] = useState(false);
+  const protocolChat = useChat("protocol");
+  const protocolAi = useProtocolAuthoring(work, protocolChat);
+  const regexChat = useChat("regex");
+  const regexAi = useRegexAuthoring(work, character.cards ?? [], regexChat);
+  const [workspaceView, changeWorkspaceView] = useState(false);
+  const [simOpen, setSimOpen] = useState(false);
+  const simulation = useSimulation();
+  const setWorkspaceView = (value: boolean) => { setSimOpen(false); changeWorkspaceView(value); };
+  const simulate = (seed?: Partial<SimulationSelection>) => {
+    if (seed) simulation.start(seed);
+    setSimOpen(true);
+    changeWorkspaceView(true);
+    setPage("regex");
+  };
+  const simulateApplied = (keys: string[]) => {
+    const queue: RegexTestTarget[] = [];
+    const resources: string[] = [];
+    for (const key of keys) {
+      const [kind, id] = JSON.parse(key) as [string, string];
+      if (kind === "group" || kind === "script") queue.push({ kind, id });
+      if (kind === "card" || kind === "entry") resources.push(key);
+    }
+    simulate({ resources, queue });
+  };
   const [regexAiOpen, setRegexAiOpen] = useState(false);
   const hasRegex = regexLibrary.entries.some(({ id }) => id === work.state.scriptId);
   const selectRegex = (id?: string) => {
@@ -44,7 +69,8 @@ export default function App() {
     if (!id && regexAi.scope !== "any") regexAi.setScope("any");
   };
   const content = {
-    character: <CharacterPage onEditWorldBook={(id) => {
+    character: <CharacterPage simulate={(id) => simulate({ resources: [simulationKey("card", id)], queue: [{ kind: "card", id }] })}
+      onEditWorldBook={(id) => {
       worldbook.selectBook(id);
       setPage("worldbook");
     }} onEditRegex={(id) => {
@@ -56,8 +82,16 @@ export default function App() {
       setWorkspaceView(true);
       setPage("regex");
     }} />,
-    worldbook: <WorldBookPage visible={page === "worldbook"} />,
-    preset: <PresetPage />,
+    worldbook: <WorldBookPage visible={page === "worldbook"} simulate={(bookId, entryId) => simulate({ resources: [simulationKey("entry", bookId, entryId)] })} />,
+    preset: <PresetPage onEditRegex={(id) => {
+      selectRegex(id);
+      setWorkspaceView(false);
+      setPage("regex");
+    }} onTestRegex={(id) => {
+      work.update({ purpose: "preview", preview: "player", mode: "sequence", sequence: [{ kind: "preset", id }] });
+      setWorkspaceView(true);
+      setPage("regex");
+    }} />,
     protocol: <ProtocolPage onReview={protocolAi.propose} onWorkbench={(protocolId, input, kind) => {
       const groups = regexLibrary.groups.filter(({ outputProtocolIds }) => outputProtocolIds?.includes(protocolId));
       const scripts = regexLibrary.entries.filter(({ protocolBindings }) => protocolBindings?.some((item) => item.protocolId === protocolId));
@@ -76,6 +110,9 @@ export default function App() {
       workspaceView={workspaceView} active={page === "regex"} setWorkspaceView={setWorkspaceView}
       refer={(value) => { regexAi.refer(value); setRegexAiOpen(true); }}
       referProtocol={(value) => { protocolAi.refer(value); setPage("protocol"); }} onPrecision={regexAi.setSelection}
+      simulation={simulation} simOpen={simOpen}
+      openSimulation={(groupId) => simulate(groupId ? { queue: [{ kind: "group", id: groupId }] } : undefined)}
+      repair={(evidence) => { protocolAi.referSimulation(evidence); setPage("protocol"); }}
       aiOpen={regexAiOpen} toggleAi={() => setRegexAiOpen(!regexAiOpen)} />,
     archive: <ArchivePage />,
     settings: <SettingsPage />,
@@ -161,10 +198,13 @@ export default function App() {
               (p.id === page && (p.id !== "regex" || regexAiOpen) ? "flex" : "hidden")
             }
           >
-            {p.id === "protocol" && <ProtocolAuthoringSettings ai={protocolAi} />}
+            {p.id === "protocol" && <ProtocolAuthoringSettings ai={protocolAi} simulate={simulateApplied} returnToSimulation={() => simulate()} />}
             {p.id === "regex" && <RegexAuthoringSettings ai={regexAi} selected={hasRegex} />}
             <ChatPanel
               page={p}
+              chat={p.id === "protocol" ? protocolChat : p.id === "regex" ? regexChat : undefined}
+              authorizedRetry={p.id === "protocol" ? protocolAi.retry : p.id === "regex" ? regexAi.retry : undefined}
+              consumeRetry={p.id === "protocol" ? protocolAi.consumeRetry : p.id === "regex" ? regexAi.consumeRetry : undefined}
               onOpenSettings={() => setPage("settings")}
               extraContext={p.id === "regex" ? regexAi.referenceContext : p.id === "protocol" ? protocolAi.referenceContext : undefined}
               requestAction={p.id === "regex" ? "生成正则计划" : p.id === "protocol" ? "生成协同计划" : undefined}
@@ -194,9 +234,12 @@ export default function App() {
           </main>
         ))}
       </div>
-      {page === "protocol" && protocolAi.review &&
-        <ProtocolReview {...protocolAi.review} close={protocolAi.closeReview} confirm={protocolAi.confirm} />}
-      {page === "regex" && regexAi.review && <RegexAiReviewDialog ai={regexAi} cards={character.cards ?? []} />}
+      {page === "protocol" && protocolAi.review && (protocolAi.requests.length
+        ? <ProtocolAuthorization key={protocolAi.review.plan.summary} ai={protocolAi} />
+        : <ProtocolReview {...protocolAi.review} close={protocolAi.closeReview} confirm={protocolAi.confirm} />)}
+      {page === "regex" && regexAi.review && (regexAi.requests.length
+        ? <RegexAuthorization ai={regexAi} cards={character.cards ?? []} />
+        : <RegexAiReviewDialog ai={regexAi} cards={character.cards ?? []} />)}
     </div>
   );
 }

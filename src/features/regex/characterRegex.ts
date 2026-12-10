@@ -2,7 +2,6 @@ import { isRegexScript, normalizeRegexScript } from "../../sillytavern/regex";
 import type { CharacterCard } from "../../types/character";
 import type { RegexAssociation, RegexLibrary, RegexResource } from "../../types/regex";
 import { asRecord } from "../../utils/json";
-import { isEmbeddedResourceOf } from "../character/embeddedSource";
 import { createRegexResource } from "./regexData";
 
 export const REGEX_EXTENSION = "regex_scripts";
@@ -74,58 +73,77 @@ export function regexImpactCardNames(cards: readonly CharacterCard[]): string {
   return cards.map((card) => card.name.trim() || "未命名角色").join("、");
 }
 
-export function getEmbeddedRegex(card: CharacterCard | null | undefined): unknown[] {
-  const value = card?.extensions[REGEX_EXTENSION];
+interface RegexOwner {
+  id: string;
+  extensions: Record<string, unknown>;
+  embeddedRegexIds?: (string | null)[];
+  regexAssociations?: RegexAssociation[];
+}
+
+type RegexSource = { id: string; field: "embeddedFromCardId" | "embeddedFromPresetId" };
+
+function cardSource(card: CharacterCard): RegexSource {
+  return { id: card.embeddedRegexSourceCardId ?? card.id, field: "embeddedFromCardId" };
+}
+
+function ownsRegex(source: RegexSource, resource: RegexResource, id: string | null | undefined, index: number) {
+  return resource.id === id && resource[source.field] === source.id && resource.embeddedIndex === index;
+}
+
+export function getEmbeddedRegex(owner: Pick<RegexOwner, "extensions"> | null | undefined): unknown[] {
+  const value = owner?.extensions[REGEX_EXTENSION];
   return Array.isArray(value) ? value : [];
 }
 
 export function hasEditableEmbeddedRegex(card: CharacterCard, library: RegexLibrary): boolean {
   return library.entries.some((resource) => resource.embeddedIndex !== undefined &&
-    isEmbeddedResourceOf(resource, card.embeddedRegexSourceCardId ?? card.id, card.embeddedRegexIds?.[resource.embeddedIndex]));
+    ownsRegex(cardSource(card), resource, card.embeddedRegexIds?.[resource.embeddedIndex], resource.embeddedIndex));
 }
 
-export function prepareEditableCharacterRegex(card: CharacterCard, library: RegexLibrary) {
-  const raw = getEmbeddedRegex(card);
+export function extractEmbeddedRegex(owner: RegexOwner, source: RegexSource, library: RegexLibrary) {
   const byId = new Map(library.entries.map((entry) => [entry.id, entry]));
   const restoredIds = new Map<string, string>();
-  const newlyAttached: string[] = [];
-  const ownerId = card.embeddedRegexSourceCardId ?? card.id;
+  const newlyAttached: RegexAssociation[] = [];
   const created: RegexResource[] = [];
-  const embeddedRegexIds = raw.map((item, embeddedIndex) => {
+  const embeddedRegexIds = getEmbeddedRegex(owner).map((item, embeddedIndex) => {
     if (!isRegexScript(item)) return null;
-    const previous = card.embeddedRegexIds?.[embeddedIndex];
+    const previous = owner.embeddedRegexIds?.[embeddedIndex];
     const existing = previous ? byId.get(previous) : undefined;
-    if (existing && existing.embeddedIndex === embeddedIndex && isEmbeddedResourceOf(existing, ownerId, previous)) {
-      return existing.id;
-    }
+    if (existing && ownsRegex(source, existing, previous, embeddedIndex)) return existing.id;
     const resource: RegexResource = {
-      ...createRegexResource(normalizeRegexScript(item)), embeddedFromCardId: ownerId, embeddedIndex,
+      ...createRegexResource(normalizeRegexScript(item)), [source.field]: source.id, embeddedIndex,
     };
     created.push(resource);
     if (previous) restoredIds.set(previous, resource.id);
-    else newlyAttached.push(resource.id);
+    else newlyAttached.push({ kind: "script", id: resource.id });
     return resource.id;
   });
-  if (!created.length) return { card, library, count: 0 };
-
-  // Retain explicit per-card ordering and reconnect missing sources in place.
-  const existing = (cardRegexAssociations(card) ?? []).map((ref) => ref.kind === "script"
+  const existing = (owner.regexAssociations ?? []).map((ref) => ref.kind === "script"
     ? { ...ref, id: restoredIds.get(ref.id) ?? ref.id }
     : ref);
-  const associations = normalizeRegexAssociations([
-    ...newlyAttached.map((id) => ({ kind: "script", id })), ...existing,
-  ]);
   return {
-    card: { ...card, embeddedRegexIds, regexAssociations: associations, regexIds: undefined },
-    library: { ...library, entries: [...library.entries, ...created] },
+    embeddedRegexIds,
+    regexAssociations: normalizeRegexAssociations([...newlyAttached, ...existing]),
+    library: created.length ? { ...library, entries: [...library.entries, ...created] } : library,
     count: created.length,
   };
 }
 
-export function defaultRegexPackaging(card: CharacterCard): RegexPackagingSelection {
-  const associations = cardRegexAssociations(card);
-  const mode = associations === undefined && card.extensions[REGEX_EXTENSION] !== undefined ? "keep" : "associated";
+export function prepareEditableCharacterRegex(card: CharacterCard, library: RegexLibrary) {
+  const { embeddedRegexIds, regexAssociations, count, library: next } = extractEmbeddedRegex(
+    { ...card, regexAssociations: cardRegexAssociations(card) }, cardSource(card), library,
+  );
+  return { card: count ? { ...card, embeddedRegexIds, regexAssociations, regexIds: undefined } : card, library: next, count };
+}
+
+export function defaultEmbeddedRegexPackaging(owner: RegexOwner): RegexPackagingSelection {
+  const associations = owner.regexAssociations;
+  const mode = associations === undefined && owner.extensions[REGEX_EXTENSION] !== undefined ? "keep" : "associated";
   return { mode, associations: associations ?? [] };
+}
+
+export function defaultRegexPackaging(card: CharacterCard): RegexPackagingSelection {
+  return defaultEmbeddedRegexPackaging({ ...card, regexAssociations: cardRegexAssociations(card) });
 }
 
 type RegexExportItem = { key: string; value: unknown; original: boolean; resourceId?: string };
@@ -144,8 +162,15 @@ function rowsFor(items: RegexExportItem[]): PackagedRegex["rows"] {
 export function packageCharacterRegex(
   card: CharacterCard, library: RegexLibrary, selection = defaultRegexPackaging(card),
 ): PackagedRegex {
-  const originals = getEmbeddedRegex(card).map((value, index) => ({ key: "original:" + index, value, original: true }));
-  const originalValue = card.extensions[REGEX_EXTENSION];
+  return packageEmbeddedRegex({ ...card, regexAssociations: cardRegexAssociations(card) }, cardSource(card), library, selection);
+}
+
+export function packageEmbeddedRegex(
+  owner: RegexOwner, source: RegexSource, library: RegexLibrary, selection = defaultEmbeddedRegexPackaging(owner),
+  useLatestInMerge = false,
+): PackagedRegex {
+  const originals = getEmbeddedRegex(owner).map((value, index) => ({ key: "original:" + index, value, original: true }));
+  const originalValue = owner.extensions[REGEX_EXTENSION];
   if (selection.mode === "keep") return { value: originalValue, rows: rowsFor(originals) };
   if (selection.mode === "omit") return { value: undefined, rows: [] };
   const scripts = resolveRegexAssociations(library, selection.associations);
@@ -154,7 +179,7 @@ export function packageCharacterRegex(
   }
 
   const sourceSlots = new Map<string, number>();
-  card.embeddedRegexIds?.forEach((id, index) => {
+  owner.embeddedRegexIds?.forEach((id, index) => {
     if (id && originals[index]) sourceSlots.set(id, index);
   });
   const includedSlots = new Set<number>();
@@ -165,7 +190,7 @@ export function packageCharacterRegex(
       includedSlots.add(index);
       return [originals[index]];
     }
-    if (index !== undefined && resource.embeddedIndex === index && isEmbeddedResourceOf(resource, card.embeddedRegexSourceCardId ?? card.id, id)) {
+    if (index !== undefined && ownsRegex(source, resource, id, index)) {
       includedSlots.add(index);
     }
     return [{ key: "script:" + id, value: resource.script, original: false, resourceId: id }];
@@ -173,14 +198,19 @@ export function packageCharacterRegex(
 
   if (selection.mode !== "replace") {
     const detached = new Set(sourceSlots.values());
-    const pending: typeof originals = [];
+    const pending: RegexExportItem[] = [];
+    const byId = new Map(useLatestInMerge && selection.mode === "merge" ? library.entries.map((item) => [item.id, item]) : []);
     for (const [index, original] of originals.entries()) {
       if (includedSlots.has(index)) {
-        const sourceId = card.embeddedRegexIds?.[index];
+        const sourceId = owner.embeddedRegexIds?.[index];
         const position = result.findIndex(({ key }) => key === "script:" + sourceId || key === original.key);
         if (position >= 0) result.splice(position, 0, ...pending.splice(0));
       } else if (selection.mode === "merge" || !detached.has(index)) {
-        pending.push(original);
+        const id = owner.embeddedRegexIds?.[index];
+        const resource = id ? byId.get(id) : undefined;
+        pending.push(resource && ownsRegex(source, resource, id, index)
+          ? { key: "script:" + resource.id, value: resource.script, original: false, resourceId: resource.id }
+          : original);
       }
     }
     // Unrepresented originals with no later matching slot come before unrelated selections.

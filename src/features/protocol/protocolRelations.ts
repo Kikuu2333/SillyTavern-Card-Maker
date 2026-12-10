@@ -35,7 +35,8 @@ export function impacts(workspace: ProtocolWorkspace, changed: readonly Pick<Pla
       scriptIds.size > 0 && packageCharacterRegex(card, workspace.library).rows
         .some(({ resourceId }) => resourceId !== undefined && scriptIds.has(resourceId));
   });
-  return { entries, groups, cards,
+  const presets = (workspace.presets ?? []).filter(({ regexAssociations }) => refHits(regexAssociations, scriptIds, groupIds));
+  return { entries, groups, cards, presets,
     books: workspace.books.filter(({ id }) => bookIds.has(id)),
     scripts: workspace.library.entries.filter(({ id }) => scriptIds.has(id)) };
 }
@@ -46,6 +47,7 @@ export function impactSummary(value: ReturnType<typeof impacts>) {
       value.books.length ? "世界书 " + value.books.map(({ name }) => name || "未命名世界书").join("、") : "",
     value.scripts.length ? "正则 " + value.scripts.map(({ script }) => script.scriptName).join("、") : "",
     value.groups.length ? "正则组 " + value.groups.map(({ name }) => name).join("、") : "",
+    value.presets.length ? "预设 " + value.presets.map(({ name }) => name || "未命名预设").join("、") : "",
     value.cards.length ? "角色卡 " + value.cards.map(nameOfCard).join("、") : "",
   ].filter(Boolean);
 }

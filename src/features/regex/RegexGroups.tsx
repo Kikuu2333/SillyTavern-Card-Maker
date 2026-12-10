@@ -1,3 +1,5 @@
+import { ResourceSelect } from "../../components/ResourceSelect";
+import { usePresetCtx } from "../preset/presetContext";
 import { useState } from "react";
 import { ProtocolPicker } from "../protocol/ProtocolAssociations";
 import { useCharacterCtx } from "../character/characterContext";
@@ -10,15 +12,20 @@ import { orderedRegexResources } from "./regexData";
 import { useRegexLibrary } from "./regexContext";
 import { RegexOrder, RegexPicker } from "./RegexPicker";
 
-export function RegexGroups({ onClose }: { onClose(): void }) {
+export function RegexGroups({ onClose, simulate }: { onClose(): void; simulate(id: string): void }) {
   const { library, updateLibrary } = useRegexLibrary();
   const { cards } = useCharacterCtx();
+  const { presets } = usePresetCtx();
   const [activeId, setActiveId] = useState("");
   const [nameDraft, setNameDraft] = useState<{ id?: string; name: string }>();
   const [error, setError] = useState("");
   const group = library.groups.find(({ id }) => id === activeId) ?? library.groups[0];
   const affected = group ? cardsReferencingRegexGroups(cards ?? [], new Set([group.id])) : [];
-  const impact = affected.length ? "会跟随本组更新的角色卡：" + regexImpactCardNames(affected) + "。" : "";
+  const affectedPresets = group ? (presets ?? []).filter(({ regexAssociations }) =>
+    regexAssociations?.some(({ kind, id }) => kind === "group" && id === group.id)) : [];
+  const impact = [affected.length ? "会跟随本组更新的角色卡：" + regexImpactCardNames(affected) + "。" : "",
+    affectedPresets.length ? "会跟随本组更新的预设：" + affectedPresets.map(({ name }) => name || "未命名预设").join("、") + "。" : "",
+  ].join("");
 
   const selectGroup = (scriptIds: string[]) => {
     if (!group || cards === null) return;
@@ -32,15 +39,11 @@ export function RegexGroups({ onClose }: { onClose(): void }) {
       <div className="space-y-3">
         <p className="text-xs text-muted">把经常一起使用的正则放进同一组并排好顺序。工作台可一次加入整组，角色卡也可以跟随整组更新。</p>
         <div className="flex flex-wrap items-end gap-2">
-          <label className="min-w-32 flex-1">
-            <span className="label">正则组</span>
-            <select className="input" value={group?.id ?? ""} onChange={(event) => setActiveId(event.target.value)}>
-              {!group && <option value="">暂无正则组</option>}
-              {library.groups.map(({ id, name }) => <option key={id} value={id}>{name}</option>)}
-            </select>
-          </label>
+          <ResourceSelect label="选择正则组" nodes={library.groups.map(({ id, name }) => ({ id, key: id, label: name }))}
+            value={group?.id ?? ""} onChange={setActiveId} />
           <button className="btn" onClick={() => setNameDraft({ name: "" })}>新建正则组</button>
           {group && <>
+            <button className="btn" onClick={() => { onClose(); simulate(group.id); }}>用此组模拟 RP</button>
             <button className="btn" onClick={() => setNameDraft({ id: group.id, name: group.name })}>重命名组</button>
             <button className="btn text-danger" disabled={cards === null} onClick={() => {
               if (window.confirm("删除正则组「" + group.name + "」？" + impact + "脚本资源会保留。")) {
@@ -79,7 +82,7 @@ export function RegexGroups({ onClose }: { onClose(): void }) {
             updateLibrary((current) => ({ ...current,
               groups: current.groups.map((item) => item.id === group.id ? { ...item, outputProtocolIds } : item),
             }))} />
-          <RegexPicker library={library} ids={group.scriptIds} onChange={selectGroup} />
+          <RegexPicker storageKey="regex-group-members" library={library} ids={group.scriptIds} onChange={selectGroup} />
           <RegexOrder library={library} ids={group.scriptIds} onChange={selectGroup} />
           <button className="btn" disabled={!group.scriptIds.length} onClick={() => {
             const scripts = orderedRegexResources(library, group.scriptIds).map(({ script }) => script);

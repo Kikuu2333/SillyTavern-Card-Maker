@@ -1,3 +1,4 @@
+import type { RegexAssociation } from "./regex";
 import { genId } from "../utils/id";
 
 /**
@@ -28,6 +29,9 @@ export interface Preset {
   topP: number | null;
   maxTokens: number | null;
   prompts: PresetPrompt[];
+  regexAssociations?: RegexAssociation[];
+  embeddedRegexIds?: (string | null)[];
+  originalPromptOrder?: unknown[];
   /** 顶层未知字段保留（chat_completion_source 等） */
   extra: Record<string, unknown>;
 }

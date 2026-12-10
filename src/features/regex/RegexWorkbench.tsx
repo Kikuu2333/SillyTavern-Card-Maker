@@ -1,4 +1,9 @@
+import { ResourceSelect } from "../../components/ResourceSelect";
+import { ResourceTree } from "../../components/ResourceTree";
+import { resourceNodeId, type ResourceNode } from "../../components/resourceTreeData";
+import { authoringResourceNodes } from "../chat/authoringResourceTree";
 import { lazy, Suspense, useEffect, useMemo, useRef, useState } from "react";
+import { usePresetCtx } from "../preset/presetContext";
 import { useProtocols } from "../protocol/protocolContext";
 import { protocolSample, protocolSampleKinds, type ProtocolSampleKind } from "../protocol/protocolFormat";
 import { diagnoseProtocolRun, type ProtocolRunReport } from "../protocol/protocolTest";
@@ -9,6 +14,7 @@ import type { OutputProtocol } from "../../types/protocol";
 import { regexFields } from "./regexAiOperations";
 import { testStages as stages, stageHelp, placementHelp, depthHelp, timeoutHelp, editHelp, macroHelp } from "./regexTestText";
 import { reorderItems } from "./regexData";
+import { RegexStepDetails } from "./RegexStepDetails";
 import { RegexTemplates } from "./RegexTemplates";
 import { RegexTextEditor } from "./RegexTextEditor";
 import { runRegexTest } from "./runRegexTest";
@@ -58,22 +64,27 @@ function sameScenarios(previous: ResolvedScenario[], current: ResolvedScenario[]
 }
 export type WorkbenchReference = { name: string; input: string; options: RegexTestOptions; step?: WorkbenchStep; output?: string; expected?: string; protocolReport?: ProtocolRunReport };
 
-function TargetEditor({ items, choices, change }: {
+function TargetEditor({ items, choices, nodes, change }: {
   items: RegexTestTarget[];
   choices: { target: RegexTestTarget; label: string }[];
+  nodes: ResourceNode[];
   change(items: RegexTestTarget[]): void;
 }) {
-  const keyOf = ({ kind, id }: RegexTestTarget) => kind + ":" + id;
+  const keyOf = ({ kind, id }: RegexTestTarget) => resourceNodeId(kind, id);
   const byKey = new Map(choices.map(({ target, label }) => [keyOf(target), { target, label }]));
   const chosen = new Set(items.map(keyOf));
   return <div className="space-y-1">
-    <select className="input" aria-label="添加测试正则、组或角色卡" value="" onChange={(event) => {
-      const item = byKey.get(event.target.value);
-      if (item) change([...items, item.target]);
-    }}>
-      <option value="">添加正则、正则组或角色卡</option>
-      {choices.map(({ target, label }) => <option key={keyOf(target)} value={keyOf(target)} disabled={chosen.has(keyOf(target))}>{label}</option>)}
-    </select>
+    <details className="rounded border border-border p-2">
+      <summary className="cursor-pointer text-xs">添加正则、正则组、角色卡或预设</summary>
+      <ResourceTree nodes={nodes} label="添加测试正则、组或角色卡" storageKey="workbench-queue"
+        channels={[{ label: "加入队列", selected: chosen, batch: true, change: (keys, on) => {
+          if (!on) return change(items.filter((target) => !keys.includes(keyOf(target))));
+          change([...items, ...keys.flatMap((key) => {
+            const next = byKey.get(key);
+            return next && !chosen.has(key) ? [next.target] : [];
+          })]);
+        } }]} />
+    </details>
     <ol className="space-y-1">
       {items.map((item, index) => <li key={keyOf(item) + index} className="flex items-center gap-1 rounded bg-panel-2 p-1 text-xs">
         <span className="mr-auto break-all">{index + 1}. {byKey.get(keyOf(item))?.label ?? "失效引用 · " + item.id}</span>
@@ -83,40 +94,6 @@ function TargetEditor({ items, choices, change }: {
       </li>)}
     </ol>
   </div>;
-}
-
-function StepDetails({ step, refer }: { step: WorkbenchStep; refer?(): void }) {
-  const [open, setOpen] = useState(false);
-  const [page, setPage] = useState(0);
-  const { result } = step;
-  const count = result?.matches.length ?? 0;
-  return <details className="rounded border border-border p-2 text-xs" onToggle={(event) => setOpen(event.currentTarget.open)}>
-    <summary className="cursor-pointer break-all">
-      {step.name} · {step.source} · {step.error ?? result?.skipped ?? "已运行，匹配 " + count + " 次"}
-    </summary>
-    {open && <div className="mt-2 space-y-2">
-      {refer && <button className="btn" onClick={refer}>发送本步到 AI 参考</button>}
-      <RegexTextEditor label="这条正则收到的文字" value={step.input} rows={3} />
-      {result && <>
-        {result.unresolvedMacros.length > 0 && <p className="text-muted">缺少测试值的占位符 {result.unresolvedMacros.join("、")}</p>}
-        {count > 0 && <ol className="max-h-48 space-y-1 overflow-auto font-mono">
-          {result.matches.slice(page * 25, page * 25 + 25).map(({ start, end, text, captures, named }, index) =>
-            <li className="break-all rounded bg-panel-2 p-1.5" key={index}>
-              <span>匹配到 {JSON.stringify(text)}</span>
-              {captures.length > 0 && <span> · 括号捕获 {JSON.stringify(captures)}</span>}
-              {Object.keys(named).length > 0 && <span> · 按名称捕获 {JSON.stringify(named)}</span>}
-              <span className="text-muted"> · 位置 {start}–{end}</span>
-            </li>)}
-        </ol>}
-        {count > 25 && <div className="flex items-center gap-2">
-          <button className="btn" disabled={page === 0} onClick={() => setPage(page - 1)}>上一页</button>
-          {page + 1} / {Math.ceil(count / 25)}
-          <button className="btn" disabled={(page + 1) * 25 >= count} onClick={() => setPage(page + 1)}>下一页</button>
-        </div>}
-        <RegexTextEditor label="这条正则处理后的文字" value={result.output} rows={4} />
-      </>}
-    </div>}
-  </details>;
 }
 
 export function RegexWorkbench({ work, library, cards, visible, active, refer, referProtocol }: {
@@ -130,6 +107,7 @@ export function RegexWorkbench({ work, library, cards, visible, active, refer, r
 }) {
   const { state, templates, update, saveTemplates } = work;
   const { protocols } = useProtocols();
+  const { presets } = usePresetCtx();
   const protocol = state.purpose === "protocol" ? protocols.find(({ id }) => id === state.protocolId) : undefined;
   const [sampleKind, setSampleKind] = useState<ProtocolSampleKind>("normal");
   function loadProtocolSample() {
@@ -160,8 +138,8 @@ export function RegexWorkbench({ work, library, cards, visible, active, refer, r
       name: state.mode === "single" ? script?.script.scriptName || "单条正则" : "多条依次运行",
       targets: state.mode === "single" ? script ? [{ kind: "script" as const, id: script.id }] : [] : state.sequence,
     }];
-    return candidates.map(({ name, targets }) => ({ name, scripts: resolveWorkbenchTargets(library, cards, targets) }));
-  }, [state.mode, state.scenarios, state.sequence, script, library, cards]);
+    return candidates.map(({ name, targets }) => ({ name, scripts: resolveWorkbenchTargets(library, cards, targets, presets ?? []) }));
+  }, [state.mode, state.scenarios, state.sequence, script, library, cards, presets]);
   const bindings = useMemo(() => protocol ? JSON.stringify(scenarios.map(({ scripts }) => scripts.map(({ resourceId }) =>
     library.entries.find(({ id }) => id === resourceId)?.protocolBindings?.find(({ protocolId }) => protocolId === protocol.id)))) : "",
     [scenarios, library.entries, protocol]);
@@ -169,8 +147,25 @@ export function RegexWorkbench({ work, library, cards, visible, active, refer, r
   const choices = [
     ...library.entries.map(({ id, script: item }) => ({ target: scriptTarget(id), label: "正则 · " + (item.scriptName || "未命名") })),
     ...library.groups.map(({ id, name }) => ({ target: { kind: "group" as const, id }, label: "正则组 · " + name })),
+    ...(presets ?? []).map(({ id, name }) => ({ target: { kind: "preset" as const, id }, label: "预设 · " + (name || "未命名") })),
     ...cards.map(({ id, name }) => ({ target: { kind: "card" as const, id }, label: "角色卡 · " + (name || "未命名") })),
   ];
+  const targetNodes = authoringResourceNodes(choices.map(({ target, label }) => ({
+    kind: target.kind, key: resourceNodeId(target.kind, target.id), label,
+  })), library);
+  const scriptNodes = authoringResourceNodes(choices.filter(({ target }) => target.kind === "script").map(({ target, label }) => ({
+    kind: "script", key: resourceNodeId("script", target.id), label,
+  })), library);
+  const templateNodes: ResourceNode[] = [];
+  const categories = new Set<string>();
+  for (const { id, name, category } of templates) {
+    const parent = category ? resourceNodeId("category", category) : undefined;
+    if (parent && !categories.has(parent)) {
+      categories.add(parent);
+      templateNodes.push({ id: parent, label: category });
+    }
+    templateNodes.push({ id, parent, key: id, label: name });
+  }
   const optionsPatch = (value: Partial<RegexTestOptions>) => update({ options: { ...options, ...value } });
   const getOptions = () => ({ ...options, macros: parseTestMacros(state.macroText) });
   const applyOptions = (value?: RegexTestOptions) => value
@@ -262,12 +257,9 @@ export function RegexWorkbench({ work, library, cards, visible, active, refer, r
         </div>
         {state.purpose === "protocol" && <section className="space-y-2 rounded border border-border p-3" aria-label="选择协议和示例">
           <div className="flex flex-wrap items-end gap-2">
-            <label className="text-xs">要核对的输出协议<select className="input" value={state.protocolId ?? ""}
-              onChange={(event) => update({ protocolId: event.target.value || undefined, protocolExpectation: "valid" })}>
-              <option value="">选择输出协议</option>
-              {state.protocolId && !protocol && <option value={state.protocolId}>失效协议 · {state.protocolId}</option>}
-              {protocols.map(({ id, name }) => <option key={id} value={id}>{name}</option>)}
-            </select></label>
+            <ResourceSelect label="要核对的输出协议" nodes={protocols.map(({ id, name }) => ({ id, key: id, label: name }))}
+              value={state.protocolId ?? ""} noneLabel="选择输出协议"
+              onChange={(id) => update({ protocolId: id || undefined, protocolExpectation: "valid" })} />
             {protocol && <>
               <label className="text-xs">示例原文<select className="input" value={sampleKind}
                 onChange={(event) => setSampleKind(event.target.value as ProtocolSampleKind)}>
@@ -287,20 +279,17 @@ export function RegexWorkbench({ work, library, cards, visible, active, refer, r
           {protocol && <p className="text-xs text-muted">本次核对「{stages[state.stage]}」的结果，可在高级设置改动。手写正则需先指定各字段从哪组匹配文字提取。</p>}
         </section>}
         {state.mode === "single" && <div className="grid gap-2 sm:grid-cols-2">
-          <label className="text-xs">测试正则<select className="input" aria-label="测试正则" value={script?.id ?? ""} onChange={(event) => update({ scriptId: event.target.value })}>
-            <option value="">选择一条正则</option>
-            {library.entries.map(({ id, script: item }) => <option key={id} value={id}>{item.scriptName || "未命名"} · {id.slice(0, 8)}</option>)}
-          </select></label>
-          {script && script.samples.length > 0 && <label className="text-xs">这条正则的已存样本<select className="input" value={activeSample?.id ?? ""} onChange={(event) => {
-            const item = script.samples.find(({ id }) => id === event.target.value);
-            setSample(item ? { scriptId: script.id, id: item.id, value: item } : undefined);
-            if (item) update({ input: item.input, templateId: "", ...applyOptions(item.options) });
-          }}>
-            <option value="">当前原文</option>
-            {script.samples.map(({ id, name }) => <option key={id} value={id}>{name}</option>)}
-          </select></label>}
+          <ResourceSelect label="测试正则" nodes={scriptNodes} value={script ? resourceNodeId("script", script.id) : ""}
+            noneLabel="清除选择" onChange={(key) => update({ scriptId: key ? JSON.parse(key)[1] as string : "" })} />
+          {script && script.samples.length > 0 && <ResourceSelect label="这条正则的已存样本"
+            nodes={script.samples.map(({ id, name }) => ({ id, key: id, label: name }))}
+            value={activeSample?.id ?? ""} noneLabel="当前原文" onChange={(id) => {
+              const item = script.samples.find((sample) => sample.id === id);
+              setSample(item ? { scriptId: script.id, id: item.id, value: item } : undefined);
+              if (item) update({ input: item.input, templateId: "", ...applyOptions(item.options) });
+            }} />}
         </div>}
-        {state.mode === "sequence" && <TargetEditor items={state.sequence} choices={choices} change={(sequence) => update({ sequence })} />}
+        {state.mode === "sequence" && <TargetEditor items={state.sequence} choices={choices} nodes={targetNodes} change={(sequence) => update({ sequence })} />}
         {state.mode === "compare" && <div className="space-y-2">
           {state.scenarios.map((scenario, index) => <div className="space-y-2 rounded border border-border p-2" key={scenario.id}>
             <div className="flex items-center gap-2">
@@ -308,20 +297,18 @@ export function RegexWorkbench({ work, library, cards, visible, active, refer, r
                 onChange={(event) => update({ scenarios: state.scenarios.map((item) => item.id === scenario.id ? { ...item, name: event.target.value } : item) }, false)} />
               <button className="btn" onClick={() => update({ scenarios: state.scenarios.filter(({ id }) => id !== scenario.id) })}>移除方案</button>
             </div>
-            <TargetEditor items={scenario.targets} choices={choices}
+            <TargetEditor items={scenario.targets} choices={choices} nodes={targetNodes}
               change={(targets) => update({ scenarios: state.scenarios.map((item) => item.id === scenario.id ? { ...item, targets } : item) })} />
           </div>)}
           <button className="btn" onClick={() => update({ scenarios: [...state.scenarios, newScenario("方案 " + (state.scenarios.length + 1))] })}>添加方案</button>
         </div>}
         <div className="flex flex-wrap items-center gap-2">
-          <select className="input max-w-sm" aria-label="从模板填入测试原文" value={template?.id ?? ""} onChange={(event) => {
-            const item = templates.find(({ id }) => id === event.target.value);
-            if (item) load(item);
-            else update({ templateId: "" });
-          }}>
-            <option value="">选择公共原文模板</option>
-            {templates.map(({ id, name, category }) => <option key={id} value={id}>{category ? category + " · " : ""}{name}</option>)}
-          </select>
+          <ResourceSelect label="从模板填入测试原文" nodes={templateNodes} value={template?.id ?? ""}
+            noneLabel="清除模板选择" onChange={(id) => {
+              const item = templates.find((template) => template.id === id);
+              if (item) load(item);
+              else update({ templateId: "" });
+            }} />
           <button className="btn" onClick={() => withOptions((config) => setLibraryOpen({ input: state.input, options: config }))}>另存为模板</button>
           {template && <>
             <button className="btn" onClick={() => load(template)}>恢复模板原文</button>
@@ -443,7 +430,7 @@ export function RegexWorkbench({ work, library, cards, visible, active, refer, r
                   {steps.some(({ error }) => error) && " · 有执行错误"}</summary>
                 {steps.map((step, stepIndex) => <div className="flex min-w-0 items-start gap-2" key={step.key}>
                   <span className="pt-2 text-xs">{stepIndex + 1}</span>
-                  <div className="min-w-0 flex-1"><StepDetails step={step} refer={() => refer({
+                  <div className="min-w-0 flex-1"><RegexStepDetails step={step} refer={() => refer({
                     name: reportName(name) + " / " + step.name, input: step.input, options: { ...value.options, stage: step.stage }, step,
                     expected: report.expected ?? undefined, protocolReport,
                   })} /></div>
