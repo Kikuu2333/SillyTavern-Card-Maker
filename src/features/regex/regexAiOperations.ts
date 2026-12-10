@@ -20,7 +20,7 @@ export interface RegexAiSelection { resourceId: string; field: TextField; start:
 export type RegexAiScope = "any" | "script" | "findRegex" | "replaceString" | "configuration" | "scriptName" | "selection";
 export interface RegexAiTarget { id: string; scope: RegexAiScope; selection?: RegexAiSelection; }
 export interface RegexAiChange { field: RegexField; before: unknown; after: unknown; offset?: number; }
-export interface RegexAiRow { action: string; target: string; detail: string; changes?: RegexAiChange[]; error?: string; }
+export interface RegexAiRow { action: string; target: string; resourceId?: string; detail: string; changes?: RegexAiChange[]; error?: string; }
 export interface RegexAiPlan {
   before: RegexLibrary;
   after: RegexLibrary;
@@ -135,7 +135,7 @@ export function planRegexOperations(
     entries.set(entry.id, { ...entry, script });
     changed.add(entry.id);
     if (originals.has(entry.id)) updated.add(entry.id);
-    rows.push({ action, target: script.scriptName, detail, changes });
+    rows.push({ action, target: script.scriptName, resourceId: entry.id, detail, changes });
   }
 
   const rawOperations = Array.isArray(response.operations) ? response.operations : [];
@@ -209,7 +209,7 @@ export function planRegexOperations(
           const [next] = moveEntries({ entries: [entry], folders }, new Set([ref]), destination).entries;
           entries.set(ref, next);
           moved.add(ref);
-          rows.push({ action: op, target: entry.script.scriptName,
+          rows.push({ action: op, target: entry.script.scriptName, resourceId: ref,
             detail: (folders.find(({ id: folderId }) => folderId === entry.folderId)?.name ?? "根目录") +
               " → " + (folders.find(({ id: folderId }) => folderId === destination)?.name ?? "根目录") });
         } else {
@@ -220,7 +220,7 @@ export function planRegexOperations(
           }
           entries.delete(ref);
           deleted.add(ref);
-          rows.push({ action: op, target: entry.script.scriptName, detail: "删除正则及各组中的成员引用。" });
+          rows.push({ action: op, target: entry.script.scriptName, resourceId: ref, detail: "删除正则及各组中的成员引用。" });
         }
       } else if (op === "create_group" || op === "set_group_members" || op === "add_group_member" || op === "remove_group_member") {
         unrestricted();
@@ -243,7 +243,7 @@ export function planRegexOperations(
         groups.set(groupId, { ...group, scriptIds });
         changedGroups.add(groupId);
         register("group", groupId, temp);
-        rows.push({ action: op, target: group.name, detail: scriptIds.map((ref) => entries.get(ref)!.script.scriptName).join(" → ") || "空组" });
+        rows.push({ action: op, target: group.name, resourceId: groupId, detail: scriptIds.map((ref) => entries.get(ref)!.script.scriptName).join(" → ") || "空组" });
       }
     } catch (reason) {
       rows.push({ action: typeof op === "string" ? op : "解析操作", target: typeof id === "string" ? id : "", detail: "",

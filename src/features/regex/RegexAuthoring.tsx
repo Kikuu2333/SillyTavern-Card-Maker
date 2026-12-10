@@ -130,10 +130,18 @@ export function RegexAuthorization({ ai, cards }: { ai: Authoring; cards: readon
   return <ResourceAuthorization title="正则计划需要额外授权" requiresRead={ai.requests.some(({ needsRead }) => needsRead)}
     authorize={ai.authorize} reject={ai.closeReview}>
     {plan.description && <p>{plan.description}</p>}
-    <ul className="space-y-2">{ai.requests.map(({ key, label, operations: requested, needsRead }) =>
-      <li key={key} className="rounded border border-border p-2">{label} · {requested.map((op) => operations[op] ?? op).join("、")}
+    <ul className="space-y-2">{ai.requests.map(({ key, label, operations: requested, needsRead }) => {
+      const [, resourceId] = JSON.parse(key) as string[];
+      return <li key={key} className="space-y-1 rounded border border-border p-2">
+        <p>{label} · {requested.map((op) => operations[op] ?? op).join("、")}</p>
         {needsRead && <p className="text-muted">上一次请求未发送此资源的完整内容。</p>}
-      </li>)}</ul>
+        {plan.rows.filter((row) => row.resourceId === resourceId).map(({ changes, detail }, index) =>
+          <div className="text-xs" key={index}>
+            {detail && <p>{detail}</p>}
+            {changes?.map((change, position) => <ChangePreview key={position} {...change} />)}
+          </div>)}
+      </li>;
+    })}</ul>
     {!!impact.cards.length && <p>影响角色卡 {regexImpactCardNames(impact.cards)}</p>}
     {!!impact.presets.length && <p>影响预设 {impact.presets.map(({ name }) => name || "未命名预设").join("、")}</p>}
     {!!impact.groups.length && <p>影响正则组 {impact.groups.map(({ name }) => name).join("、")}</p>}

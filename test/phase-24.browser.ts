@@ -39,7 +39,7 @@ async function until<T>(read: () => T | false | null | undefined, action: string
 const visible = (item: HTMLElement) => item.getClientRects().length > 0;
 const dialog = () => [...app.querySelectorAll<HTMLDialogElement>("dialog[open]")].at(-1);
 const button = (label: string, root: ParentNode = app) => [...root.querySelectorAll<HTMLButtonElement>("button")]
-  .find((one) => visible(one) && !one.disabled && (one.textContent?.trim() === label || one.getAttribute("aria-label") === label));
+  .find((one) => visible(one) && !one.disabled && (one.textContent?.trim() === label || one.getAttribute("aria-label") === label || one.title === label));
 async function click(label: string, root?: ParentNode) {
   (await until(() => button(label, root), label)).click();
   await delay();
@@ -272,6 +272,24 @@ async function continuation() {
   return id as string;
 }
 
+async function sessionIsolation() {
+  const previous = state().chatSessions.protocol.sessions[0];
+  await click("新对话");
+  await until(() => state().chatSessions.protocol.activeId !== previous.id, "新会话启用");
+  assert(!state().chatSessions.protocol.sessions[0].resourceScope, "新会话继承了其他会话权限");
+  await toggle("应用后将新建资源加入本会话", false);
+  await plan("不开启自动授权也允许新建", { operations: [{ op: "create_book", name: "自动纳入关闭合成书" }] });
+  await apply("世界书");
+  await until(() => state().worldbooks.some(({ name }: { name: string }) => name === "自动纳入关闭合成书"), "关闭自动纳入后的新建");
+  assert(state().chatSessions.protocol.sessions[0].resourceScope.autoInclude === false &&
+    state().chatSessions.protocol.sessions[0].resourceScope.editable.length === 0, "自动纳入关闭后仍新增权限");
+  await click("☰");
+  const previousNode = await until(() => [...app.querySelectorAll<HTMLDivElement>("div[title]")].filter((item) => visible(item) && item.title === previous.title).at(-1), "原会话");
+  previousNode.click();
+  await until(() => state().chatSessions.protocol.activeId === previous.id, "恢复原会话");
+  assert(state().chatSessions.protocol.sessions.find(({ id }: { id: string }) => id === previous.id).resourceScope.editable.length > 0, "原会话范围丢失");
+}
+
 async function simulate(statusId: string) {
   await click("正则");
   await click("模拟 RP");
@@ -355,6 +373,7 @@ async function run() {
   await presets();
   await tree();
   const statusId = await continuation();
+  await sessionIsolation();
   await simulate(statusId);
   return { ...metrics, worldEntries: east.entries.length + west.entries.length, modelCalls: modelCalls.length, createdTotal, simulationRounds: 4 };
 }

@@ -84,11 +84,19 @@ export function ProtocolAuthorization({ ai }: { ai: Authoring }) {
     authorize={ai.authorize} reject={ai.closeReview}>
       {plan.summary && <p className="whitespace-pre-wrap break-words">{plan.summary}</p>}
       <ul className="space-y-2">
-        {ai.requests.map(({ key, kind, label, operations, needsRead }) => <li key={key} className="rounded border border-border p-2">
-          <p>{protocolKindNames[kind]} · {label}</p>
-          <p>{operations.map((op) => operationNames[op] ?? "更新资源").join("、")}</p>
-          {needsRead && <p className="text-muted">上一次请求未发送此资源正文。</p>}
-        </li>)}
+        {ai.requests.map(({ key, kind, id, parentId, label, operations, needsRead }) => {
+          const field = kind === "field" ? (JSON.parse(key) as string[])[2] : undefined;
+          const changes = plan.rows.filter((row) => row.id === id && row.kind === (field ? "card" : kind) &&
+            (kind !== "entry" || row.parentId === parentId)).map((row) => field
+            ? { ...row, changes: row.changes.filter(({ path }) => path === field) } : row);
+          const newEntries = kind === "book" ? plan.rows.filter(({ kind, parentId }) => kind === "entry" && parentId === id) : [];
+          return <li key={key} className="space-y-1 rounded border border-border p-2">
+            <p>{protocolKindNames[kind]} · {label}</p>
+            <p>{operations.map((op) => operationNames[op] ?? "更新资源").join("、")}</p>
+            {needsRead && <p className="text-muted">上一次请求未发送此资源正文。</p>}
+            {[...changes, ...newEntries].map((row) => <Difference key={JSON.stringify([row.kind, row.id])} row={row} />)}
+          </li>;
+        })}
       </ul>
       {impact.length > 0 && <p>关联影响　{impact.join("；")}</p>}
       {plan.destructive && <p className="text-danger">计划包含删除。写入前请核对关联和删除内容。</p>}
