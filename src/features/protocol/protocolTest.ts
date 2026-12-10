@@ -34,17 +34,17 @@ export function diagnoseProtocolRun(
     issues.push(...diagnostics.map((error) => step.name + "：" + error));
     if (!diagnostics.length) for (const { fieldId } of binding.captures) mappings.add(fieldId);
   }
-  if (!applicable) issues.push("该处理层没有执行具备此协议捕获映射的正则。");
+  if (!applicable) issues.push("在这种输出里没有运行能提取本协议字段的正则。请检查正则是否关联协议，以及高级设置中选的是哪种输出。");
   if (expected === "invalid") {
-    if (!input.issues.length) issues.push("预期为无效原文，但原文符合协议。");
-    if (matches) issues.push("正则仍识别了无效原文，请核对格式约束和捕获策略。");
+    if (!input.issues.length) issues.push("设定的是「格式有误」，实际原文符合协议。");
+    if (matches) issues.push("正则仍识别了格式有误的原文。请核对查找规则是否允许了缺失或格式错误的内容。");
   } else {
     for (const field of protocol.fields) if (input.blocks.some(({ values }) => values.has(field.id)) && !mappings.has(field.id)) {
-      issues.push("此方案没有验证字段「" + field.displayName + "」的捕获值。");
+      issues.push("这套规则没有读出字段「" + field.displayName + "」的值。");
     }
   }
   return { protocol: protocol.name, inputIssues: input.issues, captureIssues: issues,
     verdict: !issues.length && (expected === "invalid" ? input.issues.length > 0 : !input.issues.length)
-      ? expected === "invalid" ? "通过 · 检出无效原文且正则未误匹配" : "通过 · 原文和捕获符合协议"
-      : "失败 · 与协议测试预期不同" };
+      ? expected === "invalid" ? "通过 · 已发现格式错误，正则也没有误认" : "通过 · 原文格式与正则提取的字段都符合协议"
+      : "未通过 · 与设定的预期不同" };
 }

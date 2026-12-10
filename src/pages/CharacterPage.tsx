@@ -305,7 +305,7 @@ export default function CharacterPage({ onEditWorldBook, onEditRegex, onTestRege
               <h2 className="text-sm font-semibold">关联世界书</h2>
               <button className="btn" disabled={!ready || books === null} onClick={() => setLinkOpen(true)}>管理 AI 联动</button>
             </div>
-            <p className="text-xs text-muted">AI 联动用于创作参考。普通关联书可在「导出角色卡」中选择封装。</p>
+            <p className="text-xs text-muted">「管理 AI 联动」决定创作时可参考哪些书。想把书带进卡文件，在「导出角色卡」里勾选。</p>
             {associatedBooks.length ? (
               <ul className="divide-y divide-border">
                 {associatedBooks.map((book) => (

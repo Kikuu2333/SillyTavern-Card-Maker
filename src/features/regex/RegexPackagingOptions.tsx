@@ -16,7 +16,7 @@ export function RegexPackagingOptions({ card, library, value, onChange }: {
   return (
     <section className="space-y-2 rounded-md border border-border p-3" aria-label="封装正则">
       <label>
-        <span className="label">封装正则</span>
+        <span className="label">这次导出要带哪些正则</span>
         <select className="input" aria-label="封装正则" value={value.mode} onChange={(event) =>
           onChange({ ...value, mode: event.target.value as RegexPackagingSelection["mode"] })}>
           <option value="associated">按本卡关联（优先编辑版）</option>
@@ -26,6 +26,7 @@ export function RegexPackagingOptions({ card, library, value, onChange }: {
           <option value="omit">导出不含正则</option>
         </select>
       </label>
+      <p className="text-xs text-muted">默认按「角色卡正则」的设置导出。在这里调整只影响这次文件，请核对下方的实际数量和顺序。</p>
       {cardAssociations?.length ? (
         <button className="btn" onClick={() => onChange({ mode: "associated", associations: cardAssociations })}>
           选择本卡关联正则

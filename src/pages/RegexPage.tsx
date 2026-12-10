@@ -177,7 +177,8 @@ export default function RegexPage({ requestedId, onSelect, work, workspaceView, 
     <div className="flex h-full min-h-0 flex-col">
       <div className="flex flex-wrap items-center gap-2 border-b border-border bg-panel px-4 py-2">
         <button className={"btn " + (workspaceView ? "" : "btn-primary")} onClick={() => setWorkspaceView(false)}>正则编辑</button>
-        <button className={"btn " + (workspaceView ? "btn-primary" : "")} onClick={() => setWorkspaceView(true)}>测试工作台</button>
+        <button className={"btn " + (workspaceView ? "btn-primary" : "")} title="测试匹配、预览美化或验证输出协议"
+          onClick={() => setWorkspaceView(true)}>测试工作台</button>
         <button className="btn" aria-expanded={aiOpen} onClick={toggleAi}>AI 创作</button>
         <button className="btn" onClick={() => { addRegex(); setWorkspaceView(false); }}>+ 新建正则</button>
         <button className="btn" onClick={importRegex}>导入正则 JSON</button>

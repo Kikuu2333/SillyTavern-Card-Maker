@@ -52,7 +52,7 @@ export default function App() {
       setWorkspaceView(false);
       setPage("regex");
     }} onTestRegex={(id) => {
-      work.update({ mode: "sequence", sequence: [{ kind: "card", id }] });
+      work.update({ purpose: "preview", preview: "player", mode: "sequence", sequence: [{ kind: "card", id }] });
       setWorkspaceView(true);
       setPage("regex");
     }} />,
@@ -63,7 +63,7 @@ export default function App() {
       const scripts = regexLibrary.entries.filter(({ protocolBindings }) => protocolBindings?.some((item) => item.protocolId === protocolId));
       const sequence = [...groups.map(({ id }) => ({ kind: "group" as const, id })),
         ...scripts.map(({ id }) => ({ kind: "script" as const, id }))];
-      work.update({ input, protocolId, templateId: "", protocolAliases: kind === "alias",
+      work.update({ purpose: "protocol", input, protocolId, templateId: "", protocolAliases: kind === "alias",
         protocolExpectation: kind === "missing" || kind === "malformed" ? "invalid" : "valid",
         mode: sequence.length > 1 || groups.length ? "sequence" : "single", sequence,
         scriptId: scripts[0]?.id ?? "", stage: scripts[0]?.script.markdownOnly ? "display"

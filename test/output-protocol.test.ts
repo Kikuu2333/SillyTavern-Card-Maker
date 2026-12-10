@@ -194,6 +194,6 @@ test("workbench verifies actual captures and keeps normal and negative expectati
     assert.match(report.verdict, /^通过/, JSON.stringify(report));
     assert.equal(run.ai, input);
     if (!negative) assert.match(run.player, /等级 7/);
-    if (negative) assert.match(diagnoseProtocolRun(protocol, run, library, false, "valid").verdict, /^失败/);
+    if (negative) assert.match(diagnoseProtocolRun(protocol, run, library, false, "valid").verdict, /^未通过/);
   }
 });

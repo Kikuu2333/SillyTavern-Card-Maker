@@ -8,8 +8,8 @@ import type { RegexReviewTest, useRegexAuthoring } from "./useRegexAuthoring";
 
 type Authoring = ReturnType<typeof useRegexAuthoring>;
 const scopes: Record<RegexAiScope, string> = {
-  any: "资源库操作", script: "当前整条正则", findRegex: "只改查找表达式", replaceString: "只改替换内容",
-  configuration: "只改执行配置", scriptName: "只改名称", selection: "只改选中文字",
+  any: "允许改动正则库", script: "只改当前正则", findRegex: "只改匹配规则", replaceString: "只改替换内容",
+  configuration: "只改生效条件", scriptName: "只改名称", selection: "只改选中文字",
 };
 const actions: Record<string, string> = {
   create_script: "创建正则", update_script: "修改正则", patch_text: "局部修改", delete_script: "删除正则",
@@ -25,6 +25,7 @@ export function RegexAuthoringSettings({ ai, selected }: { ai: Authoring; select
   const filtered = ai.items.filter(({ key, label }) => (!onlySelected || ai.manual.includes(key)) &&
     label.toLocaleLowerCase().includes(query.toLocaleLowerCase()));
   return <div className="space-y-2 border-b border-border p-2">
+    <p className="text-xs text-muted">先选允许改动的范围，再说想匹配什么、替换成什么。生成计划后可检查样本和改动，再确认写入。</p>
     <div className="flex flex-wrap items-center gap-2">
       <label className="text-xs">修改范围 <select className="input inline-block max-w-48" value={ai.scope}
         onChange={(event) => ai.setScope(event.target.value as RegexAiScope)}>
@@ -39,7 +40,7 @@ export function RegexAuthoringSettings({ ai, selected }: { ai: Authoring; select
     </p>}
     <div className="flex flex-wrap gap-2 text-xs">
       <label className="flex items-center gap-1"><input type="checkbox" checked={ai.includeReplacement}
-        onChange={(event) => ai.setIncludeReplacement(event.target.checked)} />附当前完整替换内容</label>
+        onChange={(event) => ai.setIncludeReplacement(event.target.checked)} />让 AI 读取完整的替换内容</label>
       <label className="flex items-center gap-1"><input type="checkbox" checked={ai.useCurrentInput}
         onChange={(event) => ai.setUseCurrentInput(event.target.checked)} />审核时测试工作台原文</label>
     </div>
@@ -57,7 +58,7 @@ export function RegexAuthoringSettings({ ai, selected }: { ai: Authoring; select
         <div className="flex flex-wrap items-center gap-2">
           <label className="text-xs">参考方式 <select className="input inline-block w-32" value={ai.referenceMode}
             onChange={(event) => ai.setReferenceMode(event.target.value as typeof ai.referenceMode)}>
-            <option value="manual">手动选择</option><option value="custom">自定义</option>
+            <option value="manual">手动选择</option><option value="custom">只发送选中资料的前一部分</option>
             <option value="full">所有资源全文</option><option value="off">关闭</option>
           </select></label>
           {ai.referenceMode === "custom" && <label className="text-xs">每项字符数 <input className="input inline-block w-28" type="number"
@@ -185,7 +186,7 @@ export function RegexAiReviewDialog({ ai, cards }: { ai: Authoring; cards: reado
           repair={() => ai.repair(item)} checked={asTemplates.includes(item.sample.id)}
           select={() => setAsTemplates(asTemplates.includes(item.sample.id) ? asTemplates.filter((id) => id !== item.sample.id) : [...asTemplates, item.sample.id])} />)}
         {plan.tests.length > 0 && <label className="flex items-center gap-2 text-xs"><input type="checkbox" checked={saveSamples}
-          onChange={(event) => setSaveSamples(event.target.checked)} />保存 AI 提议为专属样本快照</label>}
+          onChange={(event) => setSaveSamples(event.target.checked)} />把 AI 提议的样本存到这条正则</label>}
         {risks && <label className="flex items-center gap-2 text-sm"><input type="checkbox" checked={confirmRisk}
           onChange={(event) => setConfirmRisk(event.target.checked)} />我已核对共享影响、批量修改或样本失败</label>}
       </>}

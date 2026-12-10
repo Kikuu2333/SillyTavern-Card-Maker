@@ -103,7 +103,10 @@ export interface RegexScenario {
   targets: RegexTestTarget[];
 }
 
+export type RegexWorkbenchPurpose = "test" | "preview" | "protocol";
+
 export interface RegexWorkbenchState {
+  purpose: RegexWorkbenchPurpose;
   input: string;
   templateId: string;
   protocolId?: string;

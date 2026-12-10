@@ -1,4 +1,5 @@
 import { useEffect, useRef, useState } from "react";
+import { ResourceRelationshipHelp } from "./ResourceRelationshipHelp";
 import { WorldBookDialog } from "../worldbook/WorldBookDialog";
 import { impacts, impactSummary } from "./protocolRelations";
 import { linkedResourcesToCheck, runProtocolReviewTests, type ReviewTest } from "./protocolReviewTests";
@@ -16,19 +17,31 @@ export function ProtocolAuthoringSettings({ ai }: { ai: Authoring }) {
   const items = ai.items.filter(({ key, label }) =>
     (!onlySelected || ai.references.includes(key)) && (label + " " + key).toLowerCase().includes(query.trim().toLowerCase()));
   return <section className="space-y-2 border-b border-border px-3 py-2 text-xs" aria-label="协同创作设置">
+    <h2 className="text-sm font-semibold">跨资源协同创作</h2>
+    <p className="text-muted">需要一起修改协议、世界书或正则时，先选参考与可改资源，再描述目标并生成计划。</p>
+    <details className="space-y-2">
+      <summary className="cursor-pointer font-medium">怎么发起并审核协同计划？</summary>
+      <ol className="list-decimal space-y-1 pl-4 text-muted">
+        <li>勾选要给 AI 看见的参考。要更新已有资源，再给该资源勾选「可编辑」。</li>
+        <li>说明目标，例如「把状态栏里的序列改成等级，并继续识别旧字段名」。点击「生成协同计划」。</li>
+        <li>展开查看每项修改前后和影响范围，核对后应用整批。方案有误可拒绝。</li>
+      </ol>
+      <ResourceRelationshipHelp />
+    </details>
     <div className="flex flex-wrap items-center gap-2">
       <button className="btn" onClick={() => setOpen(true)}>协同参考与编辑范围</button>
       <span>{ai.references.length} 项参考 · {ai.allowed.length} 项可编辑</span>
     </div>
     {ai.result && <label>工作台结果「{ai.result.name}」 <select className="input" value={ai.resultMode}
       onChange={(event) => ai.setResultMode(event.target.value as typeof ai.resultMode)}>
-      <option value="off">关闭</option><option value="summary">摘要</option><option value="full">全文及捕获</option>
+      <option value="off">这次不发送</option><option value="summary">只发送测试摘要</option><option value="full">发送原文、结果和提取的文字</option>
     </select></label>}
     {notice && <p role="status">{notice}</p>}
     {error && <p role="alert" className="text-danger">{error} <button className="btn" onClick={retrySave}>重试保存</button></p>}
     {open && <WorldBookDialog title="协同参考与编辑范围" close={() => setOpen(false)} wide>
       <div className="space-y-2">
-        <input className="input" placeholder="搜索资源或稳定 ID" aria-label="搜索协同资源" value={query}
+        <p className="text-xs text-muted">「参考」只让 AI 读资料。「可编辑」允许 AI 提出修改，实际写入仍需你的确认。选世界书目录可授权新增条目，要改旧条目请单独选中它。</p>
+        <input className="input" placeholder="搜索资源名称或编号" aria-label="搜索协同资源" value={query}
           onChange={(event) => setQuery(event.target.value)} />
         <label className="flex items-center gap-2"><input type="checkbox" checked={onlySelected}
           onChange={(event) => setOnlySelected(event.target.checked)} />仅显示已选</label>
@@ -135,6 +148,7 @@ export function ProtocolReview({ plan, rawJson, close, confirm }: {
       {plan.errors.length > 0 && rawJson !== undefined && <RawPlanJson json={rawJson} />}
       {!plan.errors.length && !plan.rows.length && <p>计划没有实际变化。</p>}
       {plan.rows.length > 0 && <>
+        <p className="text-xs text-muted">点击资源名可展开改动，再点字段查看修改前后。逐项确认后才会应用到工作区。</p>
         <section className="rounded bg-panel-2 p-3" aria-label="影响范围">
           <p className="font-medium">影响范围 {shared && "· 涉及共享资源"}</p>
           {labels.length ? <ul className="mt-1 space-y-1 text-xs">{labels.map((label) => <li key={label}>{label}</li>)}</ul> :

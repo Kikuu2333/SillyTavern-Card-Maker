@@ -36,7 +36,8 @@ export function BookPackagingOptions({ card, books, linkedIds, value, onChange }
           </select>
         </label>
       )}
-      <h3 className="text-sm font-semibold">选择要内嵌的世界书</h3>
+      <h3 className="text-sm font-semibold">选择要写入角色卡的世界书</h3>
+      <p className="text-xs text-muted">若想把 AI 创作参考里的世界书也写入卡文件，可以点「选择已联动」后核对清单。</p>
       <div className="flex flex-wrap items-center gap-2">
         <input className="input min-w-32 flex-1" value={query} onChange={(event) => setQuery(event.target.value)}
           aria-label="搜索世界书" placeholder="搜索书名" />

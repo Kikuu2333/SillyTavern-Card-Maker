@@ -134,6 +134,20 @@ test("template backup copies original text, tags and config while working state 
   assert.throws(() => readTemplateBackup(JSON.stringify({ format: "stcm.regex-templates", version: 1, templates: [{}] })));
 });
 
+test("workbench purposes restore without changing old test options or protocol selections", () => {
+  assert.equal(readWorkbench(undefined).purpose, "test");
+  assert.equal(readWorkbench({ preview: "player" }).purpose, "preview");
+  assert.equal(readWorkbench({ protocolId: "status", preview: "player" }).purpose, "protocol");
+  const state = readWorkbench({ purpose: "test", protocolId: "status", protocolAliases: true,
+    options: { stage: "prompt", placement: 1, depth: 4, isEdit: true, macros: { user: "fixture" } } });
+  assert.equal(state.purpose, "test");
+  assert.equal(state.protocolId, "status");
+  assert.equal(state.protocolAliases, true);
+  assert.equal(state.options.depth, 4);
+  assert.equal(state.options.isEdit, true);
+  assert.deepEqual(readWorkbench(state), state);
+});
+
 test("AI sample assertions only pass on actual execution, preserve negative cases and named groups", async () => {
   const before = library([resource("named", fields("Name", "/^hello (?<name>.+)$/", "$<name>"))]);
   const data = { samples: [

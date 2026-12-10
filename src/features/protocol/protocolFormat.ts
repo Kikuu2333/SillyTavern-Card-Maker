@@ -50,7 +50,7 @@ export function compileProtocol(protocol: OutputProtocol, compatible = false) {
 
 export type ProtocolSampleKind = "normal" | "missing" | "malformed" | "alias";
 export const protocolSampleKinds: Record<ProtocolSampleKind, string> = {
-  normal: "标准输出", missing: "缺失必需字段", malformed: "错误格式", alias: "旧字段别名",
+  normal: "标准输出", missing: "缺失必需字段", malformed: "错误格式", alias: "旧字段名",
 };
 
 function sampleValue(field: OutputField): string {

@@ -119,7 +119,7 @@ async function approve() {
     await checkLabel(label);
   }
   await click("预检协议正则及保留样本", review);
-  await until(() => review.querySelector('[aria-label="计划预检"]')?.textContent?.includes("旧字段别名 · 通过"), "plan alias preflight");
+  await until(() => review.querySelector('[aria-label="计划预检"]')?.textContent?.includes("旧字段名 · 通过"), "plan alias preflight");
   await checkLabel("确认影响范围及删除项");
   await click("确认并应用整批", review);
   await until(() => !app.querySelector("dialog[open]") && workspace().outputProtocols?.some(({ name }) => name === "档案状态"), "batch saved");
@@ -211,25 +211,44 @@ async function run() {
   check(workspace().outputProtocols[0].fields[2].id === originalRank, "Display name replaced a stable field ID.");
 
   await enter("协议样本", "alias", "select");
-  await click("载入正则工作台");
-  await click("运行工作台测试");
+  await click("去工作台验证");
+  check((await until(() => button("输出协议验证"), "protocol purpose")).getAttribute("aria-pressed") === "true",
+    "Protocol shortcut opened the wrong purpose.");
+  check(field("要核对的输出协议", "select")?.value === protocol.id, "Protocol shortcut did not select the current protocol.");
+  await click("运行测试");
   await until(() => app.querySelector('[aria-label="输出协议验证结果"]')?.textContent?.includes("通过"), "alias verified");
-  await click("玩家视图");
+  await click("玩家看到的效果");
   const player = await until(() => [...app.querySelectorAll<HTMLIFrameElement>('iframe[title="隔离的玩家视图"]')].find(visible),
     "player preview");
   check(player.srcdoc.includes("等级 7") && player.sandbox.length === 0, "Player output or isolation incorrect.");
-  await click("AI 视图");
-  await until(() => field("AI 视图", "textarea")?.value.includes("序列：7"), "AI view retains raw alias output");
-  await enter("样本类型", "missing", "select");
-  await click("生成协议测试原文");
-  await click("运行工作台测试");
+  await click("发给模型的文字");
+  await until(() => field("发给模型的文字", "textarea")?.value.includes("序列：7"), "AI view retains raw alias output");
+  await enter("示例原文", "missing", "select");
+  await click("填入示例原文");
+  const old = () => app.querySelector('[aria-label="测试结果预览"] [role="status"]')?.textContent;
+  await until(() => old() === "上次结果已过期", "new sample marks validation result stale");
+  await click("运行测试");
   await until(() => app.querySelector('[aria-label="输出协议验证结果"]')?.textContent?.includes("缺少必需字段"), "negative diagnosed");
+
+  await click("普通正则测试");
+  check(!field("要核对的输出协议", "select"), "Ordinary testing shows protocol settings.");
+  await click("运行测试");
+  await until(() => old() === "当前配置的结果", "ordinary run with a protocol remembered");
+  check(!app.querySelector('[aria-label="输出协议验证结果"]'), "Ordinary run still checks the saved protocol.");
+  await click("输出协议验证");
+  check(field("要核对的输出协议", "select")?.value === protocol.id, "Switching purpose lost the protocol selection.");
 
   await openApp();
   await click("输出协议");
   await until(() => app.body.textContent?.includes("档案等级") && app.body.textContent.includes("档案组"), "protocol and relations restored");
   await click("角色卡");
-  await until(() => app.querySelector('[aria-label="RP 设计关联"]')?.textContent?.includes("档案组"), "card design restored");
+  const relations = await until(() => {
+    const section = app.querySelector('[aria-label="RP 设计关联"]');
+    return section?.textContent?.includes("档案组") && section;
+  }, "card design restored");
+  for (const name of ["输出协议关联", "AI 创作参考", "RP 设计关联", "导出时打包进角色卡"]) {
+    check(relations.textContent?.includes(name), "Relationship help missing: " + name);
+  }
   return { modelRequests: requests, stableFields: protocol.fields.length };
 }
 
