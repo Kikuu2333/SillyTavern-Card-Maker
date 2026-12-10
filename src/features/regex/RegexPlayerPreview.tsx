@@ -14,7 +14,7 @@ export function RegexPlayerPreview({ text, width, theme }: { text: string; width
     };
     const timeout = window.setTimeout(() => {
       finish();
-      setError("预览准备超时。仍可查看完整替换源码。");
+      setError("准备预览花费的时间太长。可切换到「替换后的文字」查看完整内容。");
     }, 15_000);
     worker.onmessage = ({ data }: MessageEvent<{ html?: string; error?: string }>) => {
       finish();
@@ -35,10 +35,10 @@ export function RegexPlayerPreview({ text, width, theme }: { text: string; width
   }, [text]);
   const doc = useMemo(() => result?.text === text ? previewDocument(result.body, theme) : undefined, [result, text, theme]);
   if (error) return <p role="alert" className="text-sm text-danger">{error}</p>;
-  if (doc === undefined) return <p role="status" className="text-xs text-muted">正在准备玩家视图…</p>;
+  if (doc === undefined) return <p role="status" className="text-xs text-muted">正在准备玩家看到的效果…</p>;
   return <div className="space-y-2">
     <p className="text-xs text-muted">
-      沙箱仅渲染文本、Markdown 与 HTML/CSS。脚本、交互运行时、导航和外部请求均禁用。
+      预览会显示文字和静态美化。依赖脚本或联网的内容不会在这里运行。
       {result?.blocked ? " 已移除 " + result.blocked + " 项不允许的元素或属性。" : ""}
       {result?.cssUrls ? " 样式中的网络引用由内容安全策略阻止。" : ""}
     </p>

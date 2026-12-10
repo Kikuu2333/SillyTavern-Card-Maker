@@ -185,8 +185,8 @@ async function run() {
   check(frames().length === 0, "Hidden previews retained after page switch");
   await click("测试角色卡正则");
   await click("运行测试");
-  await until(() => frames().length === 1, "card group execution");
-  check(frames()[0].srcdoc.includes("First card"), "Card dynamic group not executed");
+  await until(() => outcome() === "当前配置的结果" && frames().length === 1 && frames()[0].srcdoc.includes("First card"),
+    "card group executed with the current configuration");
   await click("世界书");
   await click("正则");
   check(input("测试原文")?.value === "changed", "Input lost after switching page");
