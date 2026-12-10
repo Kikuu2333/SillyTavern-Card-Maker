@@ -230,6 +230,7 @@ async function continuation() {
     { op: "patch_text", id, field: "replaceString", before: "data-status", after: "data-panel" },
   ] });
   assert(modelCalls.at(-1)?.system.includes(id) && modelCalls.at(-1)?.system.includes("data-status"), "下一轮缺少最新正文");
+  assert(!modelCalls.at(-1)?.system.includes("下面是完整的顶层 JSON 示例"), "连续修改仍展示新建示例");
   await apply("正则及组");
   await until(() => state().regexLibrary.entries.find((item: { id: string }) => item.id === id)?.script.replaceString.includes("data-panel"), "稳定 ID 增量修改");
   assert(state().regexLibrary.entries.filter(({ script }: { script: { scriptName: string } }) => script.scriptName === "状态显示").length === 1,
@@ -307,6 +308,7 @@ async function simulate(statusId: string) {
   await plan("修复没有标签的状态段，保留原测试预期", { operations: [
     { op: "patch_text", id: statusId, field: "findRegex", before: beforeRegex, after: alternateRegex },
   ] });
+  assert(!modelCalls.at(-1)?.system.includes("下面是完整的顶层 JSON 示例"), "模拟修复仍展示新建示例");
   assert(modelCalls.at(-1)?.system.includes("模拟 RP 诊断") && modelCalls.at(-1)?.system.includes(third.raw), "协同 AI 未收到该轮诊断");
   await apply("正则及组");
   await click("返回模拟 RP 复测");

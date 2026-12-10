@@ -14,10 +14,14 @@ import type { SimulationEvidence } from "../simulation/simulation";
 import { useProtocols } from "./protocolContext";
 import { planProtocolOperations, resourceKey, sameProtocolWorkspace, type ProtocolPlan } from "./protocolPlan";
 
-const rules = [
+const outputRules = [
   '最终答复返回一个 JSON 对象，顶层只有 "summary" 和 "operations"。"operations" 是有序数组，每一项都是 JSON 对象且必须包含字符串字段 "op"，值为下列支持的操作名称。禁止使用 "type" 或 "action" 替代 "op"，也不要在操作对象顶层附带这两个字段。字段定义中的 "fields.type" 仍表示数据类型。',
   '只提出用户要求的改动，由用户逐模块审核后整批提交。既有资源使用参考中提供的稳定 ID 字符串，已授权的既有资源可提出修改。目标真实、操作明确但尚无权限时，程序会请用户另行授权。新资源和字段的真实 ID 由编辑器分配。新增操作使用 "tempId": "本批名称" 注册；同一批后续操作用 {"tempId": "本批名称"} 引用，不能把临时名当作 ID 字符串。普通正则微调保持世界书正文。跨模块改名若需同步，核查协议、世界书规则、查找表达式和显示模板。',
   "继续修改上一批已创建的资料时，优先定位参考里的现有资源。缺少授权时可提出针对已知现有资源的合法操作或请求用户选取参考，禁止另建一份作为替代。没有看到正文时禁止猜测原文和锚点。优先局部增量编辑，保留原有 ID、关联及执行顺序，除非用户明确要求修改。",
+  "模拟 RP 的原始回复和测试结果是诊断资料。局部修复优先修改原规则或原正则，不改变测试预期。",
+].join("\n");
+
+const creationExample = [
   '下面是完整的顶层 JSON 示例。示例角色卡 ID 只演示写法，实际使用允许编辑的真实角色卡 ID；本次未获授权时省略该项。',
   `{
   "summary": "新建状态协议、世界书规则和正则组，并关联已授权角色卡",
@@ -31,6 +35,9 @@ const rules = [
     {"op": "card_rp", "id": "示例角色卡稳定ID", "protocolIds": [{"tempId": "status"}], "worldBookIds": [{"tempId": "book"}], "regex": [{"kind": "group", "id": {"tempId": "group"}}]}
   ]
 }`,
+].join("\n");
+
+const operations = [
   "协议操作 create_protocol(tempId,fields)、update_protocol(id,fields)、delete_protocol(id)、add_field(id,fields)、update_field(id,fieldId,fields)、remove_field(id,fieldId)、order_fields(id,fieldIds)。id 引用协议。fields 对象协议属性 name、description、format（tags 或 labels）、blockTag（不含尖括号）。先创建协议，再逐项添加字段。",
   "字段字段名 key（英文字母、数字、下划线，首位非数字）、outputName（格式中的标准标签或行名）、displayName、aliases（字符串数组）、type（string/number/boolean）、required、constraints（allowEmpty、min、max、choices 字符串数组）、description、example（文本）。可选 valueSource（output/manual）、updateRule（replace/keep-on-empty）、initialValue（声明类型的值）。按添加顺序输出。不改变字段 ID。不同字段的输出名和别名不得重复。用别名保留旧名。世界书正文只规定新的标准输出名称。",
   "create_book(tempId,name)；create_entry(bookId,tempId,folderId,fields,protocolIds)；update_entry(bookId,id,fields)；patch_entry(bookId,id,before,after,start 可选)；append_entry(bookId,id,text)；delete_entry(bookId,id)；entry_protocols(bookId,id,protocolIds)。fields 支持 name,keys,secondaryKeys,enabled,constant,selective,order,position，新建时可写 content。保留原正文，以唯一逐字锚点 patch_entry 或追加明确要求的规则。结合协议写清触发条件、更新、未知信息和允许为空的规则。格式使用独立 <外层> 块，每字段一行，布尔为 true/false，值的特殊字符用 XML 实体。",
@@ -62,7 +69,7 @@ export function useProtocolAuthoring(work: ReturnType<typeof useRegexWorkbench>,
   const [evidenceRef, setEvidence] = useState<{ sessionId: string; value: SimulationEvidence }>();
   const evidence = evidenceRef?.sessionId === chat.activeSessionId ? evidenceRef.value : undefined;
   const [applied, setApplied] = useState<{ sessionId: string; keys: string[] }>();
-  const appliedKeys = applied?.sessionId === chat.activeSessionId ? applied.keys : [];
+  const recentKeys = applied?.sessionId === chat.activeSessionId ? applied.keys : [];
   const [resultMode, setResultMode] = useState<"off" | "summary" | "full">("off");
   const oneTime = retry?.sessionId === chat.activeSessionId ? retry.keys : [];
   const references = useMemo(() => new Set([...scope.references, ...oneTime]), [scope.references, oneTime]);
@@ -95,6 +102,9 @@ export function useProtocolAuthoring(work: ReturnType<typeof useRegexWorkbench>,
       },
     })),
   ] : [], [value?.protocols, value?.books, value?.library, value?.cards, work.templates]);
+
+  const liveKeys = new Set(items.map(({ key }) => key));
+  const appliedKeys = recentKeys.filter((key) => liveKeys.has(key));
 
   useEffect(() => {
     if (value && work.ready && chat.sessions !== null) chat.pruneResourceScopes(new Set(items.map(({ key }) => key)));
@@ -130,7 +140,17 @@ export function useProtocolAuthoring(work: ReturnType<typeof useRegexWorkbench>,
 
   const controller: ChatPanelController = {
     phase: "design",
-    systemFor: (mode) => getBasePrompt(customPrompts, "protocol") + (mode === "chat" ? "" : "\n\n" + rules),
+    systemFor: (mode) => {
+      const base = getBasePrompt(customPrompts, "protocol");
+      if (mode === "chat") return base;
+      const earlierPlan = references.size > 0 && chat.messages.some(({ role, content }) =>
+        role === "assistant" && content.startsWith("协同计划涉及 "));
+      const iterative = evidence || appliedKeys.length > 0 || retry?.sessionId === chat.activeSessionId || earlierPlan;
+      const focus = evidence
+        ? "本轮包含模拟 RP 的实测诊断。现有的世界书条目和正则已随参考提供。针对用户所说的失败，优先用 patch_text 或 patch_entry 修复原资源。保留原执行队列和测试预期。"
+        : "本会话已有创作内容。用户要求继续修改时，先在当前参考里查找已创建的资源，再按实际 ID 作局部更新。只在用户明确要求新增时使用新建操作。";
+      return [base, outputRules, operations, iterative ? focus : creationExample].join("\n\n");
+    },
     applyAiJson: (response, _mode, raw, sessionId) => {
       if (!value || !live.current || !sameProtocolWorkspace(value, live.current)) {
         return { ok: false, message: "请求期间工作区资源已变化，请重新生成计划。" };

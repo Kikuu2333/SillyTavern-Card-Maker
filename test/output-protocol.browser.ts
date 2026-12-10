@@ -52,17 +52,21 @@ async function openApp() {
     const system: string = JSON.parse(body).messages[0].content;
     check(system.includes('必须包含字符串字段 "op"') && system.includes('禁止使用 "type" 或 "action" 替代 "op"'),
       "The system prompt must require the op key.");
-    const exampleStart = system.indexOf("\n{\n") + 1;
-    const exampleEnd = system.indexOf("\n}\n", exampleStart) + 2;
-    const example = JSON.parse(system.slice(exampleStart, exampleEnd));
-    for (const name of ["create_book", "create_entry", "generate_regex", "create_group", "card_rp"]) {
-      check(example.operations.some(({ op }) => op === name), "Missing prompt example: " + name);
+    if (system.includes("下面是完整的顶层 JSON 示例")) {
+      const exampleStart = system.indexOf("\n{\n") + 1;
+      const exampleEnd = system.indexOf("\n}\n", exampleStart) + 2;
+      const example = JSON.parse(system.slice(exampleStart, exampleEnd));
+      for (const name of ["create_book", "create_entry", "generate_regex", "create_group", "card_rp"]) {
+        check(example.operations.some(({ op }) => op === name), "Missing prompt example: " + name);
+      }
+      const exampleCard = { ...fixtureCard, id: "示例角色卡稳定ID" };
+      const result = planProtocolOperations(example, {
+        protocols: [], books: [], cards: [exampleCard], library: { entries: [], folders: [], groups: [] }, links: [],
+      }, new Set([resourceKey("card", exampleCard.id)]));
+      check(!result.errors.length, "Prompt example failed validation: " + result.errors.join(" "));
+    } else {
+      check(system.includes("本会话已有创作内容") && system.includes("按实际 ID 作局部更新"), "Missing incremental guidance");
     }
-    const exampleCard = { ...fixtureCard, id: "示例角色卡稳定ID" };
-    const result = planProtocolOperations(example, {
-      protocols: [], books: [], cards: [exampleCard], library: { entries: [], folders: [], groups: [] }, links: [],
-    }, new Set([resourceKey("card", exampleCard.id)]));
-    check(!result.errors.length, "Prompt example failed validation: " + result.errors.join(" "));
     check(body.includes("Selected biography") && body.includes("保留开场"), "Selected cross-module content missing.");
     check(!body.includes("UNSELECTED_SECRET") && body.includes("fixture-entry"), "Unexpected context selection.");
     if (holdNext) {
