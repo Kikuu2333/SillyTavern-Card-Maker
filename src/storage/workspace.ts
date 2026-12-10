@@ -1,3 +1,4 @@
+import type { SimulationStore } from "../features/simulation/simulation";
 import type { OutputProtocol } from "../types/protocol";
 import type { RegexLibrary, RegexTextTemplate, RegexWorkbenchState } from "../types/regex";
 import { isTauri } from "../utils/fileio";
@@ -114,11 +115,18 @@ export interface WorkspaceConfig {
 }
 
 /** 聊天会话（ChatGPT 式多会话） */
+export interface ChatResourceScope {
+  references: string[];
+  editable: string[];
+  autoInclude: boolean;
+}
+
 export interface ChatSession {
   id: string;
   title: string;
   updatedAt: number;
   messages: unknown[];
+  resourceScope?: ChatResourceScope;
   worldBookReferences?: Record<string, WorldBookReferences>;
 }
 
@@ -155,6 +163,7 @@ export interface Workspace {
   outputProtocols?: OutputProtocol[];
   regexLibrary?: RegexLibrary;
   regexTemplates?: RegexTextTemplate[];
+  simulation?: SimulationStore;
   regexWorkbench?: RegexWorkbenchState;
   apiProfiles?: ApiProfile[];
   /** 每个功能选择的 profile id */

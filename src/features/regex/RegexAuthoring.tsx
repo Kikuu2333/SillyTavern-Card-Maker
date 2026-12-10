@@ -1,3 +1,8 @@
+import { ResourceAuthorization } from "../../components/ResourceAuthorization";
+import { usePresetCtx } from "../preset/presetContext";
+import { ResourceTree } from "../../components/ResourceTree";
+import { authoringResourceNodes } from "../chat/authoringResourceTree";
+import { useRegexLibrary } from "./regexContext";
 import { useEffect, useState } from "react";
 import type { CharacterCard } from "../../types/character";
 import { WorldBookDialog } from "../worldbook/WorldBookDialog";
@@ -19,11 +24,7 @@ const actions: Record<string, string> = {
 
 export function RegexAuthoringSettings({ ai, selected }: { ai: Authoring; selected: boolean }) {
   const [open, setOpen] = useState(false);
-  const [query, setQuery] = useState("");
-  const [onlySelected, setOnlySelected] = useState(false);
-  const [page, setPage] = useState(0);
-  const filtered = ai.items.filter(({ key, label }) => (!onlySelected || ai.manual.includes(key)) &&
-    label.toLocaleLowerCase().includes(query.toLocaleLowerCase()));
+  const { library } = useRegexLibrary();
   return <div className="space-y-2 border-b border-border p-2">
     <p className="text-xs text-muted">先选允许改动的范围，再说想匹配什么、替换成什么。生成计划后可检查样本和改动，再确认写入。</p>
     <div className="flex flex-wrap items-center gap-2">
@@ -34,6 +35,8 @@ export function RegexAuthoringSettings({ ai, selected }: { ai: Authoring; select
       </select></label>
       <button className="btn" onClick={() => setOpen(true)}>正则创作参考</button>
     </div>
+    <label className="flex items-center gap-1 text-xs"><input type="checkbox" checked={ai.autoInclude}
+      onChange={(event) => ai.setAutoInclude(event.target.checked)} />应用后将新正则和组加入本会话</label>
     {ai.scope === "selection" && <p className="break-all text-xs text-muted">
       {ai.selection ? ai.selection.field + " [" + ai.selection.start + ", " + ai.selection.end + ") · " +
         ai.selection.text.slice(0, 100) : "请在当前正则的编辑框里选中文字。"}
@@ -64,25 +67,17 @@ export function RegexAuthoringSettings({ ai, selected }: { ai: Authoring; select
           {ai.referenceMode === "custom" && <label className="text-xs">每项字符数 <input className="input inline-block w-28" type="number"
             min="0" value={ai.referenceLimit} onChange={(event) => ai.setReferenceLimit(Math.max(0, Number(event.target.value)))} /></label>}
         </div>
-        {(ai.referenceMode === "manual" || ai.referenceMode === "custom") && <>
-          <input className="input" aria-label="搜索正则创作参考" value={query} onChange={(event) => { setQuery(event.target.value); setPage(0); }} />
-          <div className="flex gap-2">
-            <button className="btn" aria-pressed={onlySelected} onClick={() => { setOnlySelected(!onlySelected); setPage(0); }}>
-              {onlySelected ? "显示全部" : "只看已选"} · {ai.manual.length}
-            </button>
-            <button className="btn" onClick={() => { ai.setManual([]); setPage(0); }}>清空选择</button>
-          </div>
-          <ul className="max-h-72 space-y-1 overflow-auto">
-            {filtered.slice(page * 50, page * 50 + 50).map(({ key, label }) => <li key={key}>
-              <label className="flex items-center gap-2 text-sm"><input type="checkbox" checked={ai.manual.includes(key)}
-                onChange={(event) => ai.setManual(event.target.checked ? [...ai.manual, key] : ai.manual.filter((id) => id !== key))} />{label}</label>
-            </li>)}
-          </ul>
-          {filtered.length > 50 && <div className="flex gap-2">
-            <button className="btn" disabled={page === 0} onClick={() => setPage(page - 1)}>上一页</button>
-            <button className="btn" disabled={(page + 1) * 50 >= filtered.length} onClick={() => setPage(page + 1)}>下一页</button>
-          </div>}
-        </>}
+        <>
+          <ResourceTree label="搜索正则创作参考" storageKey="regex-authoring-scope"
+            nodes={authoringResourceNodes(ai.items, library)} channels={[...(ai.referenceMode === "manual" || ai.referenceMode === "custom" ? [{
+              label: "参考", selected: new Set(ai.manual), batch: true, change: (keys: string[], on: boolean) =>
+                ai.setManual(on ? [...new Set([...ai.manual, ...keys])] : ai.manual.filter((key) => !keys.includes(key))),
+            }] : []), ...(ai.scope === "any" ? [{ label: "可编辑", selected: ai.editable, batch: true,
+              eligible: (key: string) => ["script", "group"].includes(JSON.parse(key)[0]),
+              change: ai.changeEditable,
+            }] : [])]} />
+          <button className="btn" onClick={() => ai.setManual([])}>清空选择</button>
+        </>
       </div>
     </WorldBookDialog>}
   </div>;
@@ -124,8 +119,39 @@ function ChangePreview({ field, offset, before, after }: RegexAiChange) {
   </details>;
 }
 
+export function RegexAuthorization({ ai, cards }: { ai: Authoring; cards: readonly CharacterCard[] }) {
+  const { presets } = usePresetCtx();
+  const plan = ai.review!.plan;
+  const impact = regexPlanImpact(plan, cards, presets ?? []);
+  const operations: Record<string, string> = {
+    update_script: "更新正则", patch_text: "局部修改正则", move_script: "移动正则", delete_script: "删除正则",
+    set_group_members: "调整组成员及顺序", add_group_member: "添加组成员", remove_group_member: "移除组成员",
+  };
+  return <ResourceAuthorization title="正则计划需要额外授权" requiresRead={ai.requests.some(({ needsRead }) => needsRead)}
+    authorize={ai.authorize} reject={ai.closeReview}>
+    {plan.description && <p>{plan.description}</p>}
+    <ul className="space-y-2">{ai.requests.map(({ key, label, operations: requested, needsRead }) => {
+      const [, resourceId] = JSON.parse(key) as string[];
+      return <li key={key} className="space-y-1 rounded border border-border p-2">
+        <p>{label} · {requested.map((op) => operations[op] ?? op).join("、")}</p>
+        {needsRead && <p className="text-muted">上一次请求未发送此资源的完整内容。</p>}
+        {plan.rows.filter((row) => row.resourceId === resourceId).map(({ changes, detail }, index) =>
+          <div className="text-xs" key={index}>
+            {detail && <p>{detail}</p>}
+            {changes?.map((change, position) => <ChangePreview key={position} {...change} />)}
+          </div>)}
+      </li>;
+    })}</ul>
+    {!!impact.cards.length && <p>影响角色卡 {regexImpactCardNames(impact.cards)}</p>}
+    {!!impact.presets.length && <p>影响预设 {impact.presets.map(({ name }) => name || "未命名预设").join("、")}</p>}
+    {!!impact.groups.length && <p>影响正则组 {impact.groups.map(({ name }) => name).join("、")}</p>}
+    {!!plan.deleted.size && <p className="text-danger">计划包含删除。</p>}
+  </ResourceAuthorization>;
+}
+
 export function RegexAiReviewDialog({ ai, cards }: { ai: Authoring; cards: readonly CharacterCard[] }) {
   const review = ai.review!;
+  const { presets } = usePresetCtx();
   const [copy, setCopy] = useState(false);
   const [plan, setPlan] = useState(review.plan);
   const [tests, setTests] = useState<RegexReviewTest[]>([]);
@@ -135,9 +161,9 @@ export function RegexAiReviewDialog({ ai, cards }: { ai: Authoring; cards: reado
   const [saveSamples, setSaveSamples] = useState(true);
   const [asTemplates, setAsTemplates] = useState<string[]>([]);
   const [trial, setTrial] = useState(0);
-  const originalImpact = regexPlanImpact(review.plan, cards);
-  const impact = regexPlanImpact(plan, cards);
-  const risks = plan.deleted.size > 0 || plan.moved.size > 1 || impact.cards.length > 0 ||
+  const originalImpact = regexPlanImpact(review.plan, cards, presets ?? []);
+  const impact = regexPlanImpact(plan, cards, presets ?? []);
+  const risks = plan.deleted.size > 0 || plan.moved.size > 1 || impact.cards.length > 0 || impact.presets.length > 0 ||
     Boolean(testError) || tests.some((item) => item.error || item.value && sampleResult(item.sample, item.value) !== "通过" &&
       (item.sample.expected !== null || item.sample.expectedMatches !== undefined || item.sample.expectedNamed !== undefined));
   useEffect(() => {
@@ -163,13 +189,14 @@ export function RegexAiReviewDialog({ ai, cards }: { ai: Authoring; cards: reado
       {plan.description && <p className="whitespace-pre-wrap break-all text-sm">{plan.description}</p>}
       {review.message && <p className="text-sm text-danger" role="alert">{review.message}</p>}
       {impact.cards.length > 0 && <p className="text-sm text-danger">影响角色卡 {regexImpactCardNames(impact.cards)}</p>}
+      {impact.presets.length > 0 && <p className="text-sm text-danger">影响预设 {impact.presets.map(({ name }) => name || "未命名预设").join("、")}</p>}
       {impact.groups.length > 0 && <p className="text-xs text-muted">影响正则组 {impact.groups.map(({ name }) => name).join("、")}</p>}
-      {originalImpact.cards.length > 0 && review.plan.updated.size > 0 && !review.plan.invalid &&
+      {(originalImpact.cards.length > 0 || originalImpact.presets.length > 0) && review.plan.updated.size > 0 && !review.plan.invalid &&
         !review.plan.deleted.size && !review.plan.moved.size && !review.plan.groups.size && <label className="flex items-center gap-2 text-sm">
           <input type="checkbox" checked={copy} onChange={(event) => {
             setCopy(event.target.checked);
             setPlan(event.target.checked ? ai.copyPlanScripts(review.plan) : review.plan);
-          }} />将本次修改保存为独立副本，保留原卡引用
+          }} />将本次修改保存为独立副本，保留原关联引用
         </label>}
       <ol className="space-y-2">
         {plan.rows.map(({ action, target, detail, error, changes }, index) => <li className="space-y-1 rounded bg-panel-2 p-2" key={index}>

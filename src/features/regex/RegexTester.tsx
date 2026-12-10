@@ -1,3 +1,4 @@
+import { ResourceSelect } from "../../components/ResourceSelect";
 import { useEffect, useRef, useState } from "react";
 import { REGEX_PLACEMENTS } from "../../sillytavern/regex";
 import type { RegexResource, RegexSample, RegexTestOptions, RegexTestResult } from "../../types/regex";
@@ -97,14 +98,9 @@ export function RegexTester({ resource, onSamples }: {
       <p className="text-xs text-muted">粘贴一段原文，点击「运行测试」看匹配次数和替换结果。常用的原文可保存在这条正则下。</p>
       <fieldset className="min-w-0 space-y-3" disabled={busy}>
         <div className="flex flex-wrap items-end gap-2">
-          <label className="min-w-40 flex-1">
-            <span className="label">测试样本</span>
-            <select className="input" aria-label="测试样本" value={sampleId} onChange={(event) =>
-              useSample(resource.samples.find(({ id }) => id === event.target.value))}>
-              <option value="">新样本</option>
-              {resource.samples.map(({ id, name }) => <option key={id} value={id}>{name}</option>)}
-            </select>
-          </label>
+          <ResourceSelect label="测试样本" value={sampleId} noneLabel="新样本"
+            nodes={resource.samples.map(({ id, name }) => ({ id, key: id, label: name }))}
+            onChange={(key) => useSample(resource.samples.find(({ id }) => id === key))} />
           <label className="min-w-40 flex-1">
             <span className="label">样本名称</span>
             <input className="input" value={sampleName} onChange={(event) => setSampleName(event.target.value)} />

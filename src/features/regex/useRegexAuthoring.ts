@@ -1,9 +1,13 @@
-import { useMemo, useRef, useState } from "react";
+import { useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { getBasePrompt } from "../../ai/prompts";
 import { useWorkspace } from "../../storage/workspaceContext";
 import type { CharacterCard } from "../../types/character";
 import type { RegexLibrary, RegexSample, RegexTestResult, RegexTextTemplate } from "../../types/regex";
 import type { ChatPanelController } from "../character/characterContext";
+import { usePresetCtx } from "../preset/presetContext";
+import { emptyResourceScope, grantResources, type AuthorizedRetry } from "../chat/resourceScope";
+import type { useChat } from "../chat/useChat";
+import { genId } from "../../utils/id";
 import { useProtocols } from "../protocol/protocolContext";
 import { cardRegexAssociations } from "./characterRegex";
 import { listRegexReferences, regexAiRules, targetContext, testReferencePart } from "./regexAiContext";
@@ -14,7 +18,15 @@ import { runRegexTest } from "./runRegexTest";
 import type { useRegexWorkbench } from "./useRegexWorkbench";
 import { newTemplate, parseTestMacros } from "./workbenchData";
 
-export interface RegexAiReview { plan: RegexAiPlan; base: RegexLibrary; message?: string; }
+export interface RegexAiReview {
+  plan: RegexAiPlan;
+  base: RegexLibrary;
+  response: Record<string, unknown>;
+  sessionId: string | null;
+  readable: ReadonlySet<string>;
+  editable: ReadonlySet<string>;
+  message?: string;
+}
 export interface RegexReviewTest {
   resourceId: string;
   scriptName: string;
@@ -24,15 +36,23 @@ export interface RegexReviewTest {
   error?: string;
 }
 
-export function useRegexAuthoring(work: ReturnType<typeof useRegexWorkbench>, cards: readonly CharacterCard[]) {
+export function useRegexAuthoring(work: ReturnType<typeof useRegexWorkbench>, cards: readonly CharacterCard[], chat: ReturnType<typeof useChat>) {
   const { library, updateLibrary } = useRegexLibrary();
-  const { protocols } = useProtocols();
+  const { protocols, value } = useProtocols();
+  const { presets } = usePresetCtx();
   const { customPrompts } = useWorkspace();
-  const [review, setReview] = useState<RegexAiReview>();
+  const [pendingReview, setReview] = useState<RegexAiReview>();
+  const review = pendingReview?.sessionId === chat.activeSessionId ? pendingReview : undefined;
+  const sessionScope = chat.resourceScope ?? emptyResourceScope;
+  const [retry, setRetry] = useState<(AuthorizedRetry & { keys: string[] })>();
+  const once = retry?.sessionId === chat.activeSessionId ? retry.keys : [];
+  const editable = new Set([...sessionScope.editable, ...once]);
+  const liveLibrary = useRef(library);
+  useLayoutEffect(() => { liveLibrary.current = library; }, [library]);
   const [scope, setScope] = useState<RegexAiScope>("any");
   const [selection, setSelection] = useState<RegexAiSelection>();
   const [includeReplacement, setIncludeReplacement] = useState(false);
-  const [manual, setManual] = useState<string[]>([]);
+  const manual = sessionScope.references;
   const [referenceMode, setReferenceMode] = useState<"off" | "manual" | "full" | "custom">("manual");
   const [referenceLimit, setReferenceLimit] = useState(3000);
   const [resultReferences, setResultReferences] = useState<WorkbenchReference>();
@@ -50,23 +70,30 @@ export function useRegexAuthoring(work: ReturnType<typeof useRegexWorkbench>, ca
     ...protocols.map((protocol) => ({ kind: "protocol" as const, key: JSON.stringify(["protocol", protocol.id]),
       label: "协议 · " + protocol.name, content: () => protocol, members: undefined })),
   ], [cards, library, work.templates, protocols]);
-  const manualIds = new Set(manual);
+  useEffect(() => {
+    if (value && work.ready && chat.sessions !== null) chat.pruneResourceScopes(new Set(items.map(({ key }) => key)));
+  }, [items, work.ready, Boolean(value), chat.sessions !== null]);
+  const manualIds = new Set([...manual, ...once]);
+  const checked = items.filter(({ key, kind }) => once.includes(key) ||
+    (referenceMode === "full" ? kind !== "field" : referenceMode !== "off" && manualIds.has(key)));
+  const groupMembers = new Set(checked.flatMap(({ members }) => members ?? []));
+  const checkedIds = new Set(checked.map(({ key }) => key));
+  const chosen = [...checked, ...items.filter(({ key }) => !checkedIds.has(key) && groupMembers.has(key))];
+  const wholeCards = new Set(chosen.filter(({ kind }) => kind === "card").map(({ key }) => JSON.parse(key)[1]));
+  const activeKey = JSON.stringify(["script", active?.id]);
+  const includeTarget = includeReplacement || (referenceMode !== "custom" || once.includes(activeKey)) && chosen.some(({ key }) => key === activeKey);
+  const refs = chosen.filter(({ key, kind }) =>
+    (kind !== "field" || !wholeCards.has(JSON.parse(key)[1])) && !(key === activeKey && includeTarget));
+  const readable = new Set(refs.filter(({ key }) => referenceMode !== "custom" || once.includes(key)).map(({ key }) => key));
+  if (includeTarget) readable.add(activeKey);
+
   function referenceContext() {
-    const checked = items.filter(({ key, kind }) => referenceMode === "full" ? kind !== "field" :
-      referenceMode !== "off" && manualIds.has(key));
-    const groupMembers = new Set(checked.flatMap(({ members }) => members ?? []));
-    const checkedIds = new Set(checked.map(({ key }) => key));
-    const chosen = [...checked, ...items.filter(({ key }) => !checkedIds.has(key) && groupMembers.has(key))];
-    const wholeCards = new Set(chosen.filter(({ kind }) => kind === "card").map(({ key }) => JSON.parse(key)[1]));
-    const activeKey = JSON.stringify(["script", active?.id]);
-    const includeTarget = includeReplacement || referenceMode !== "custom" && chosen.some(({ key }) => key === activeKey);
-    const refs = chosen.filter(({ key, kind }) =>
-      (kind !== "field" || !wholeCards.has(JSON.parse(key)[1])) && !(key === activeKey && includeTarget));
     return [
-      ...targetContext(library, target, active, includeTarget),
-      ...refs.map(({ label, content }) => {
+      ...targetContext(library, target, target.scope !== "any" || includeTarget ? active : undefined, includeTarget),
+      { category: "target" as const, text: "\n本会话已明确授权编辑的资源\n" + JSON.stringify([...editable].map((key) => JSON.parse(key))) },
+      ...refs.map(({ key, label, content }) => {
         const data = JSON.stringify(content());
-        const body = referenceMode === "custom" && data.length > referenceLimit ? data.slice(0, referenceLimit) + "\n（自定义长度节选）" : data;
+        const body = referenceMode === "custom" && !once.includes(key) && data.length > referenceLimit ? data.slice(0, referenceLimit) + "\n（自定义长度节选）" : data;
         return { category: "precision" as const, text: label + "（只读）\n" + body };
       }),
       ...(resultReferences ? testReferencePart(resultReferences, resultMode) : []),
@@ -81,9 +108,11 @@ export function useRegexAuthoring(work: ReturnType<typeof useRegexWorkbench>, ca
   const controller: ChatPanelController = {
     phase: "design",
     systemFor: (mode) => [getBasePrompt(customPrompts, "regex"), mode === "chat" ? "" : regexAiRules].filter(Boolean).join("\n\n"),
-    applyAiJson: (response) => {
-      const plan = planRegexOperations(response, library, target);
-      setReview({ plan, base: library });
+    applyAiJson: (response, _mode, _raw, sessionId) => {
+      if (liveLibrary.current !== library) return { ok: false, message: "请求期间正则资源已变化，请重新生成计划。" };
+      const plan = planRegexOperations(response, library, target, editable, readable);
+      setReview({ plan, base: library, response, sessionId: sessionId ?? chat.activeSessionId, readable, editable });
+      if (plan.authorization?.length) return { ok: true, message: "正则计划需要你确认额外的编辑授权。" };
       return plan.invalid
         ? { ok: false, message: "正则计划存在非法操作，请查看审核错误。" }
         : { ok: true, message: plan.description || "已准备正则操作和测试计划，等待确认。" };
@@ -129,7 +158,7 @@ export function useRegexAuthoring(work: ReturnType<typeof useRegexWorkbench>, ca
   }
 
   function confirm(plan: RegexAiPlan, saveSamples: boolean, templateTests: RegexReviewTest[]) {
-    if (!review || plan.invalid) return;
+    if (!review || plan.invalid || plan.authorization?.length) return;
     const { base } = review;
     let applied = false;
     const after = updateLibrary((current) => {
@@ -152,6 +181,12 @@ export function useRegexAuthoring(work: ReturnType<typeof useRegexWorkbench>, ca
       undo.current.push({ before: base, after });
       if (undo.current.length > 20) undo.current.shift();
       setUndoDepth(undo.current.length);
+      const previous = new Set([...base.entries, ...base.groups].map(({ id }) => id));
+      const created = [...after.entries.filter(({ id }) => !previous.has(id)).map(({ id }) => JSON.stringify(["script", id])),
+        ...after.groups.filter(({ id }) => !previous.has(id)).map(({ id }) => JSON.stringify(["group", id]))];
+      if (sessionScope.autoInclude && review.sessionId && created.length) {
+        chat.setResourceScope(review.sessionId, (current) => grantResources(current, created, true, true));
+      }
     }
     if (templateTests.length) {
       const templates: RegexTextTemplate[] = templateTests.map(({ sample }) => ({
@@ -171,11 +206,12 @@ export function useRegexAuthoring(work: ReturnType<typeof useRegexWorkbench>, ca
       if (value !== step.after) return value;
       const beforeIds = new Set([...step.before.entries, ...step.before.groups].map(({ id }) => id));
       const newIds = new Set([...value.entries, ...value.groups].filter(({ id }) => !beforeIds.has(id)).map(({ id }) => id));
-      if (cards.some((card) => cardRegexAssociations(card)?.some(({ id }) => newIds.has(id)))) return value;
+      if (cards.some((card) => cardRegexAssociations(card)?.some(({ id }) => newIds.has(id))) ||
+        presets?.some((preset) => preset.regexAssociations?.some(({ id }) => newIds.has(id)))) return value;
       return step.before;
     });
     if (current !== step.before) {
-      setNotice("正则库已继续编辑，或新资源已被角色卡引用。自动撤销已停止以保留后续更改。");
+      setNotice("正则库已继续编辑，或新资源已被角色卡或预设引用。自动撤销已停止以保留后续更改。");
       return;
     }
     undo.current.pop();
@@ -206,10 +242,49 @@ export function useRegexAuthoring(work: ReturnType<typeof useRegexWorkbench>, ca
     setNotice("测试诊断已加入 AI 参考。可选完整结果，或继续要求 AI 修复后重新执行。");
   }
 
+  const requests = review?.plan.authorization?.map(({ key, operations }) => ({
+    key, operations, label: items.find((item) => item.key === key)?.label ?? "已有资源",
+    needsRead: !review.readable.has(key),
+  })) ?? [];
+  function authorize(persist: boolean, read: boolean) {
+    if (!review?.sessionId || !requests.length) return;
+    if (liveLibrary.current !== review.base) {
+      setReview(undefined);
+      setNotice("授权前正则资源已变化，请重新生成计划。");
+      return;
+    }
+    const needsRead = requests.some((item) => item.needsRead);
+    if (needsRead && !read) return;
+    const keys = requests.map(({ key }) => key);
+    const plan = planRegexOperations(review.response, review.base, target, new Set([...review.editable, ...keys]),
+      new Set([...review.readable, ...(read ? keys : [])]));
+    if (plan.invalid || plan.authorization?.length) { setReview({ ...review, plan }); return; }
+    if (persist) {
+      chat.setResourceScope(review.sessionId, (scope) => grantResources(scope, keys, needsRead, true));
+      if (needsRead && (referenceMode === "off" || referenceMode === "custom")) setReferenceMode("manual");
+    }
+    if (needsRead) {
+      setReview(undefined);
+      setRetry({ sessionId: review.sessionId, token: genId(), keys,
+        instruction: "请重新生成上一条正则创作计划。用户已允许读取新增参考，请按最新正文保留关联和顺序、只改指定内容。" });
+    } else {
+      setReview({ ...review, plan });
+    }
+  }
+
   return {
     controller, review, closeReview: () => setReview(undefined), confirm, testPlan, repair, copyPlanScripts,
     scope, setScope, selection: selected, setSelection, includeReplacement, setIncludeReplacement,
-    items, manual, setManual, referenceMode, setReferenceMode, referenceLimit, setReferenceLimit, referenceContext,
+    items, manual, setManual: (references: string[]) =>
+      chat.setResourceScope(chat.activeSessionId, (current) => ({ ...current, references })),
+    editable, requests, authorize, retry, consumeRetry: (token: string) =>
+      setRetry((current) => current?.token === token ? undefined : current),
+    changeEditable: (keys: string[], on: boolean) => chat.setResourceScope(chat.activeSessionId, (current) => ({
+      ...current, editable: on ? [...new Set([...current.editable, ...keys])] : current.editable.filter((key) => !keys.includes(key)),
+    })),
+    autoInclude: sessionScope.autoInclude, setAutoInclude: (autoInclude: boolean) =>
+      chat.setResourceScope(chat.activeSessionId, (current) => ({ ...current, autoInclude })),
+    referenceMode, setReferenceMode, referenceLimit, setReferenceLimit, referenceContext,
     refer, resultReferences, resultMode, setResultMode, useCurrentInput, setUseCurrentInput,
     undoDepth, undoLast, notice, clearNotice: () => setNotice(""),
   };

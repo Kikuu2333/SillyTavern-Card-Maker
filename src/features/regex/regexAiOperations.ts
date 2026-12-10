@@ -1,4 +1,5 @@
 import { REGEX_PLACEMENTS } from "../../sillytavern/regex";
+import type { Preset } from "../../types/preset";
 import type { CharacterCard } from "../../types/character";
 import type { RegexLibrary, RegexResource, RegexSample, RegexScript } from "../../types/regex";
 import { genId } from "../../utils/id";
@@ -19,7 +20,7 @@ export interface RegexAiSelection { resourceId: string; field: TextField; start:
 export type RegexAiScope = "any" | "script" | "findRegex" | "replaceString" | "configuration" | "scriptName" | "selection";
 export interface RegexAiTarget { id: string; scope: RegexAiScope; selection?: RegexAiSelection; }
 export interface RegexAiChange { field: RegexField; before: unknown; after: unknown; offset?: number; }
-export interface RegexAiRow { action: string; target: string; detail: string; changes?: RegexAiChange[]; error?: string; }
+export interface RegexAiRow { action: string; target: string; resourceId?: string; detail: string; changes?: RegexAiChange[]; error?: string; }
 export interface RegexAiPlan {
   before: RegexLibrary;
   after: RegexLibrary;
@@ -33,6 +34,7 @@ export interface RegexAiPlan {
   deleted: Set<string>;
   groups: Set<string>;
   invalid: boolean;
+  authorization?: { key: string; operations: string[] }[];
 }
 
 const nonempty = (value: unknown, name: string): string => {
@@ -88,7 +90,7 @@ function allows(target: RegexAiTarget, id: string, fields: readonly string[], se
 }
 
 export function planRegexOperations(
-  response: Record<string, unknown>, before: RegexLibrary, target: RegexAiTarget,
+  response: Record<string, unknown>, before: RegexLibrary, target: RegexAiTarget, authorized?: ReadonlySet<string>, readable?: ReadonlySet<string>,
 ): RegexAiPlan {
   const rows: RegexAiRow[] = [];
   const originals = new Map(before.entries.map((entry) => [entry.id, entry]));
@@ -97,6 +99,16 @@ export function planRegexOperations(
   const groups = new Map(before.groups.map((group) => [group.id, group]));
   const temps = new Map<string, { kind: "script" | "folder" | "group"; id: string }>();
   const changed = new Set<string>(), updated = new Set<string>(), moved = new Set<string>(), deleted = new Set<string>();
+  const missing = new Map<string, Set<string>>();
+  function authorize(kind: "script" | "group", id: string, operation: string, requiresBody = false) {
+    if (!authorized || target.scope !== "any") return;
+    const key = JSON.stringify([kind, id]);
+    if (authorized.has(key) && (!requiresBody || !readable || readable.has(key))) return;
+    if (!(kind === "script" ? originals.has(id) : before.groups.some((group) => group.id === id))) return;
+    const operations = missing.get(key) ?? new Set();
+    operations.add(operation);
+    missing.set(key, operations);
+  }
   const changedGroups = new Set<string>();
   const resolve = (kind: "script" | "folder" | "group", ref: unknown): string => {
     const temp = asRecord(ref).tempId;
@@ -123,7 +135,7 @@ export function planRegexOperations(
     entries.set(entry.id, { ...entry, script });
     changed.add(entry.id);
     if (originals.has(entry.id)) updated.add(entry.id);
-    rows.push({ action, target: script.scriptName, detail, changes });
+    rows.push({ action, target: script.scriptName, resourceId: entry.id, detail, changes });
   }
 
   const rawOperations = Array.isArray(response.operations) ? response.operations : [];
@@ -158,6 +170,8 @@ export function planRegexOperations(
         register("script", entry.id, temp);
       } else if (op === "update_script" || op === "patch_text") {
         const ref = resolve("script", id);
+        authorize("script", ref, op, op === "patch_text" || Object.keys(asRecord(operation.fields))
+          .some((key) => key === "findRegex" || key === "replaceString"));
         const entry = entries.get(ref)!;
         const current = entry.script;
         if (op === "update_script") {
@@ -188,13 +202,14 @@ export function planRegexOperations(
       } else if (op === "move_script" || op === "delete_script") {
         unrestricted();
         const ref = resolve("script", id);
+        authorize("script", ref, op);
         const entry = entries.get(ref)!;
         if (op === "move_script") {
           const destination = folder(operation.folderId);
           const [next] = moveEntries({ entries: [entry], folders }, new Set([ref]), destination).entries;
           entries.set(ref, next);
           moved.add(ref);
-          rows.push({ action: op, target: entry.script.scriptName,
+          rows.push({ action: op, target: entry.script.scriptName, resourceId: ref,
             detail: (folders.find(({ id: folderId }) => folderId === entry.folderId)?.name ?? "根目录") +
               " → " + (folders.find(({ id: folderId }) => folderId === destination)?.name ?? "根目录") });
         } else {
@@ -205,13 +220,14 @@ export function planRegexOperations(
           }
           entries.delete(ref);
           deleted.add(ref);
-          rows.push({ action: op, target: entry.script.scriptName, detail: "删除正则及各组中的成员引用。" });
+          rows.push({ action: op, target: entry.script.scriptName, resourceId: ref, detail: "删除正则及各组中的成员引用。" });
         }
       } else if (op === "create_group" || op === "set_group_members" || op === "add_group_member" || op === "remove_group_member") {
         unrestricted();
         const creating = op === "create_group";
         const temp = creating ? tempName(tempId) : undefined;
         const groupId = creating ? genId() : resolve("group", id);
+        if (!creating) authorize("group", groupId, op);
         const group = creating ? { id: groupId, name: nonempty(operation.name, "组名"), scriptIds: [] } : groups.get(groupId)!;
         let scriptIds: string[];
         if (op === "add_group_member" || op === "remove_group_member") {
@@ -227,7 +243,7 @@ export function planRegexOperations(
         groups.set(groupId, { ...group, scriptIds });
         changedGroups.add(groupId);
         register("group", groupId, temp);
-        rows.push({ action: op, target: group.name, detail: scriptIds.map((ref) => entries.get(ref)!.script.scriptName).join(" → ") || "空组" });
+        rows.push({ action: op, target: group.name, resourceId: groupId, detail: scriptIds.map((ref) => entries.get(ref)!.script.scriptName).join(" → ") || "空组" });
       }
     } catch (reason) {
       rows.push({ action: typeof op === "string" ? op : "解析操作", target: typeof id === "string" ? id : "", detail: "",
@@ -242,6 +258,7 @@ export function planRegexOperations(
     const item = asRecord(raw);
     try {
       const resourceId = resolve("script", item.scriptId);
+      authorize("script", resourceId, "添加测试样本");
       if (target.scope !== "any" && resourceId !== target.id) throw new Error("样本超出所选正则范围。");
       if (typeof item.input !== "string" || item.expected !== null && typeof item.expected !== "string") {
         throw new Error("样本需要文本 input 和文本或 null 的 expected。");
@@ -263,22 +280,26 @@ export function planRegexOperations(
     }
   }
   if (!rows.length && !tests.length) rows.push({ action: "解析操作", target: "", detail: "", error: "未收到正则操作或测试样本。" });
+  const invalid = rows.some(({ error }) => !!error);
+  const authorization = invalid ? [] : [...missing].map(([key, operations]) => ({ key, operations: [...operations] }));
   return {
-    before, after: { entries: [...entries.values()], folders, groups: [...groups.values()] }, rows,
+    before, after: authorization.length ? before : { entries: [...entries.values()], folders, groups: [...groups.values()] }, rows, authorization,
     description: typeof response.summary === "string" ? response.summary : "",
     createdTemps: new Map([...temps].flatMap(([temp, { kind, id }]) => kind === "script" ? [[temp, id]] : [])),
     tests, changed, updated, moved, deleted,
-    groups: changedGroups, invalid: rows.some(({ error }) => !!error),
+    groups: changedGroups, invalid,
   };
 }
 
-export function regexPlanImpact(plan: RegexAiPlan, cards: readonly CharacterCard[]) {
+export function regexPlanImpact(plan: RegexAiPlan, cards: readonly CharacterCard[], presets: readonly Preset[] = []) {
   const affectedIds = new Set([...plan.updated, ...plan.deleted]);
   const groupIds = new Set(plan.groups);
   const groups = plan.before.groups.filter(({ id, scriptIds }) => groupIds.has(id) || scriptIds.some((scriptId) => affectedIds.has(scriptId)));
   const groupSet = new Set(groups.map(({ id }) => id));
   return {
     groups,
+    presets: presets.filter(({ regexAssociations }) => regexAssociations?.some(({ kind, id }) =>
+      kind === "group" ? groupSet.has(id) : affectedIds.has(id))),
     cards: cards.filter((card) => cardRegexAssociations(card)?.some(({ kind, id }) =>
       kind === "group" ? groupSet.has(id) : affectedIds.has(id)) ||
       packageCharacterRegex(card, plan.before).rows.some(({ resourceId }) => resourceId && affectedIds.has(resourceId))),

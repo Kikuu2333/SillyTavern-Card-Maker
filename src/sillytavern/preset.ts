@@ -78,7 +78,7 @@ export function parsePreset(raw: string): Preset {
   let orderList: OrderItem[] | null = null;
   if (Array.isArray(obj.prompt_order)) {
     const orders = obj.prompt_order as Record<string, unknown>[];
-    const chosen = orders.find((o) => o.character_id === 100000) ?? orders[0];
+    const chosen = orders.find((o) => asRecord(o).character_id === 100000) ?? orders[0];
     if (chosen && Array.isArray(chosen.order))
       orderList = chosen.order as OrderItem[];
   }
@@ -93,10 +93,10 @@ export function parsePreset(raw: string): Preset {
     const byId = new Map(all.map((p) => [p.identifier, p]));
     const ordered: PresetPrompt[] = [];
     for (const item of orderList) {
-      const id = asStr(item.identifier);
+      const id = asStr(asRecord(item).identifier);
       const p = byId.get(id);
       if (p) {
-        p.enabled = item.enabled !== false;
+        p.enabled = asRecord(item).enabled !== false;
         ordered.push(p);
         byId.delete(id);
       }
@@ -116,6 +116,7 @@ export function parsePreset(raw: string): Preset {
     if (!KNOWN_TOP.has(k)) extra[k] = v;
   }
   preset.extra = extra;
+  if (Array.isArray(obj.prompt_order)) preset.originalPromptOrder = obj.prompt_order;
   return preset;
 }
 
@@ -128,15 +129,19 @@ export function buildPresetJson(p: Preset): Record<string, unknown> {
     ...(prompt.marker ? { marker: true } : {}),
     ...prompt.extra,
   }));
-  const promptOrder = [
-    {
-      character_id: 100000,
-      order: p.prompts.map((prompt) => ({
-        identifier: prompt.identifier,
-        enabled: prompt.enabled,
-      })),
-    },
-  ];
+  const importedOrder = p.originalPromptOrder ?? [];
+  const chosenIndex = importedOrder.findIndex((item) => asRecord(item).character_id === 100000);
+  const activeIndex = chosenIndex >= 0 ? chosenIndex : 0;
+  const source = asRecord(importedOrder[activeIndex]);
+  const oldRows = Array.isArray(source.order) ? source.order.map(asRecord) : [];
+  const byIdentifier = new Map(oldRows.map((item) => [item.identifier, item]));
+  const order = p.prompts.map((prompt) => ({
+    ...byIdentifier.get(prompt.identifier),
+    identifier: prompt.identifier,
+    enabled: prompt.enabled,
+  }));
+  const activeOrder = { character_id: 100000, ...source, order };
+  const promptOrder = importedOrder.length ? importedOrder.map((item, index) => index === activeIndex ? activeOrder : item) : [activeOrder];
   return {
     ...p.extra,
     name: p.name,

@@ -1,3 +1,5 @@
+import { ResourceTree } from "../../components/ResourceTree";
+import { selectableFolderNodes } from "../../components/resourceTreeData";
 import { useEffect, useId, useRef, useState, type ReactNode } from "react";
 import type { FolderId, WorldBookFolder } from "../../types/worldbook";
 import type { EntryReorder, indexWorldBook } from "./folders";
@@ -201,17 +203,8 @@ function MoveDialog({ title, index, current, excluded, close, submit, sorting }:
         event.preventDefault();
         if ((destination || null) !== current) submit(destination || null);
       }}>
-        <label className="block">
-          <span className="label">目标目录</span>
-          <select className="input" autoFocus value={destination} onChange={(event) => setDestination(event.target.value)}>
-            <option value="">根目录</option>
-            {Array.from(index.walk(null, (id) => id !== excluded), ({ folder }) =>
-              folder.id === excluded ? null : (
-                <option key={folder.id} value={folder.id}>{formatFolderPath(index.folderPath(folder.id))}</option>
-              ),
-            )}
-          </select>
-        </label>
+        <ResourceTree label="搜索目标目录" storageKey="worldbook-move-destination" nodes={selectableFolderNodes(index, excluded)}
+          noneLabel="根目录" single={{ selected: destination, change: setDestination }} />
         <div className="mt-4 flex justify-end gap-2">
           <button type="button" className="btn btn-ghost" onClick={close}>取消</button>
           <button className="btn btn-primary" disabled={(destination || null) === current}>移动</button>

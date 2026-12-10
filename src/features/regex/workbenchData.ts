@@ -33,7 +33,7 @@ export function parseTestMacros(value: string): Record<string, string> {
 
 function targets(value: unknown): RegexTestTarget[] {
   return array(value).map(asRecord).flatMap(({ kind, id }) =>
-    (kind === "script" || kind === "group" || kind === "card") && isText(id) && id ? [{ kind, id }] : []);
+    (kind === "script" || kind === "group" || kind === "card" || kind === "preset") && isText(id) && id ? [{ kind, id }] : []);
 }
 
 export function newScenario(name: string, selected: RegexTestTarget[] = []): RegexScenario {

@@ -31,7 +31,7 @@ export interface ChatPanelController {
   /** ready = 已有生成内容，普通聊天自动进入修改模式 */
   phase: "design" | "ready";
   systemFor(mode: "chat" | "generate" | "modify"): string;
-  applyAiJson(obj: Record<string, unknown>, mode: "generate" | "modify", raw?: string): ApplyResult;
+  applyAiJson(obj: Record<string, unknown>, mode: "generate" | "modify", raw?: string, sessionId?: string): ApplyResult;
 }
 
 interface CharacterCtx {

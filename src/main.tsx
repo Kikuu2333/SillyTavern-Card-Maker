@@ -14,9 +14,7 @@ ReactDOM.createRoot(document.getElementById("root") as HTMLElement).render(
     <WorkspaceProvider>
       <CharacterProvider>
         <WorldBookProvider>
-          <PresetProvider>
-            <RegexProvider><ProtocolProvider><App /></ProtocolProvider></RegexProvider>
-          </PresetProvider>
+          <RegexProvider><PresetProvider><ProtocolProvider><App /></ProtocolProvider></PresetProvider></RegexProvider>
         </WorldBookProvider>
       </CharacterProvider>
     </WorkspaceProvider>

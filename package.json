@@ -21,7 +21,9 @@
     "test:regex-workbench": "esbuild src/features/regex/workbenchData.ts src/features/regex/workbenchEngine.ts src/features/regex/regexAiOperations.ts src/features/regex/regexTestEngine.ts src/features/regex/characterRegex.ts --bundle --platform=node --format=esm --outdir=test --entry-names=tmp-workbench-[name] --out-extension:.js=.mjs && node --test test/regex-workbench.mjs",
     "test:regex-workbench-browser": "node test/run-browser.mjs workbench",
     "test:output-protocol": "esbuild test/output-protocol.test.ts --bundle --platform=node --format=esm --outfile=test/tmp-output-protocol.mjs && node --test test/tmp-output-protocol.mjs",
-    "test:output-protocol-browser": "node test/run-browser.mjs protocol"
+    "test:output-protocol-browser": "node test/run-browser.mjs protocol",
+    "test:phase-24": "esbuild test/phase-24.test.ts --bundle --platform=node --format=esm --outfile=test/tmp-phase-24.mjs && node --test test/tmp-phase-24.mjs",
+    "test:phase-24-browser": "node test/run-browser.mjs phase-24"
   },
   "dependencies": {
     "@tailwindcss/vite": "^4.3.3",

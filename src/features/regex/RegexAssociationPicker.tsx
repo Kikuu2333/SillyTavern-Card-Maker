@@ -3,17 +3,18 @@ import { regexAssociationKey, type PackagedRegex } from "./characterRegex";
 import { regexLabel, RegexOrderList, RegexPicker } from "./RegexPicker";
 import { reorderItems } from "./regexData";
 
-export function RegexAssociationPicker({ library, associations, onChange, onCopy }: {
+export function RegexAssociationPicker({ library, associations, onChange, onCopy, storageKey }: {
   library: RegexLibrary;
   associations: RegexAssociation[];
   onChange(associations: RegexAssociation[]): void;
   onCopy?(ids: string[]): void;
+  storageKey?: string;
 }) {
   const scriptIds = associations.flatMap((ref) => ref.kind === "script" ? [ref.id] : []);
   const groupIds = new Set(associations.flatMap((ref) => ref.kind === "group" ? [ref.id] : []));
   return (
     <div className="space-y-2">
-      <RegexPicker library={library} ids={scriptIds}
+      <RegexPicker storageKey={storageKey} library={library} ids={scriptIds}
         groupSelection={{
           ids: groupIds, add: (id) => onChange([...associations, { kind: "group", id }]),
           clear: () => onChange([]),

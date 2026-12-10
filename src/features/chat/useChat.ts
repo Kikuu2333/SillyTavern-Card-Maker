@@ -1,6 +1,6 @@
 import { classifyRequestMessages } from "./messageContent";
 import { useEffect, useRef, useState } from "react";
-import { loadWorkspace, updateWorkspace, type ChatSession } from "../../storage/workspace";
+import { loadWorkspace, updateWorkspace, type ChatSession, type ChatResourceScope } from "../../storage/workspace";
 import { confirmContext, prepareChatRequest, sendChatRequest, type ChatTurn, type PreparedChatRequest } from "../../ai/chat";
 import type { ContextBudget, ContextPart } from "../../ai/contextBudget";
 import type { UsageInfo } from "../../ai/sse";
@@ -8,6 +8,7 @@ import type { WorldBookReferences } from "./worldBookReferences";
 import { getBasePrompt } from "../../ai/prompts";
 import type { ApiProfile, FeatureKey, ReasoningEffort } from "../../ai/types";
 import { useWorkspace } from "../../storage/workspaceContext";
+import { emptyResourceScope, pruneResourceScope } from "./resourceScope";
 import { genId } from "../../utils/id";
 
 /** 单条消息的 token / 性能数据（API 返回的 usage + 生命周期计时） */
@@ -47,7 +48,7 @@ export interface FinalizeResult {
 export interface SendOptions {
   system?: string | ContextPart[];
   /** 流式完成后：解析并应用结果，返回替换占位气泡的最终文本 */
-  finalize?: (raw: string) => FinalizeResult;
+  finalize?: (raw: string, sessionId: string) => FinalizeResult;
   /** 思考强度 */
   effort?: ReasoningEffort;
 }
@@ -274,7 +275,7 @@ export function useChat(feature: FeatureKey) {
         ];
         return { ...s, updatedAt: Date.now(), messages: patched };
       });
-      if (opts?.finalize) replaceLast(opts.finalize(res.text));
+      if (opts?.finalize) replaceLast(opts.finalize(res.text, sessionId));
     } catch (e) {
       const aborted = e instanceof DOMException && e.name === "AbortError";
       const elapsed = performance.now() - startedAt;
@@ -377,6 +378,7 @@ export function useChat(feature: FeatureKey) {
   };
 
   const newSession = () => {
+    if (streaming) return;
     const s: ChatSession = { id: genId(), title: "新对话", updatedAt: Date.now(), messages: [] };
     setSessions((prev) => [s, ...(prev ?? [])]);
     setActiveId(s.id);
@@ -401,12 +403,41 @@ export function useChat(feature: FeatureKey) {
     }
   };
 
+  const setResourceScope = (id: string | null, change: (scope: ChatResourceScope) => ChatResourceScope) => {
+    if (sessions === null) return;
+    referencesChanged.current = true;
+    const empty = emptyResourceScope;
+    if (!id) {
+      const session: ChatSession = {
+        id: genId(), title: "新对话", updatedAt: Date.now(), messages: [], resourceScope: change(empty),
+      };
+      setSessions((previous) => [...(previous ?? []), session]);
+      setActiveId(session.id);
+      return session.id;
+    }
+    patchSession(id, (session) => ({ ...session, resourceScope: change(session.resourceScope ?? empty) }));
+    return id;
+  };
+
+  const pruneResourceScopes = (live: ReadonlySet<string>) => {
+    setSessions((previous) => {
+      if (!previous) return previous;
+      const next = previous.map((session) => {
+        if (!session.resourceScope) return session;
+        const resourceScope = pruneResourceScope(session.resourceScope, live);
+        return resourceScope === session.resourceScope ? session : { ...session, resourceScope };
+      });
+      return next.every((item, index) => item === previous[index]) ? previous : next;
+    });
+  };
+
   const selectSession = (id: string) => {
     if (streaming) return;
     if (sessions?.some((s) => s.id === id)) setActiveId(id);
   };
 
   const deleteSession = (id: string) => {
+    if (streaming) return;
     if (!window.confirm("确定删除这个对话吗？")) return;
     setSessions((prev) => {
       const next = (prev ?? []).filter((s) => s.id !== id);
@@ -420,6 +451,9 @@ export function useChat(feature: FeatureKey) {
     saveError,
     activeSessionId: activeSession?.id ?? null,
     worldBookReferences: activeSession?.worldBookReferences,
+    resourceScope: activeSession?.resourceScope,
+    setResourceScope,
+    pruneResourceScopes,
     setWorldBookReferences,
     messages,
     streaming,

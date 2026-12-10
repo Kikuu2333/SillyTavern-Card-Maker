@@ -52,17 +52,21 @@ async function openApp() {
     const system: string = JSON.parse(body).messages[0].content;
     check(system.includes('必须包含字符串字段 "op"') && system.includes('禁止使用 "type" 或 "action" 替代 "op"'),
       "The system prompt must require the op key.");
-    const exampleStart = system.indexOf("\n{\n") + 1;
-    const exampleEnd = system.indexOf("\n}\n", exampleStart) + 2;
-    const example = JSON.parse(system.slice(exampleStart, exampleEnd));
-    for (const name of ["create_book", "create_entry", "generate_regex", "create_group", "card_rp"]) {
-      check(example.operations.some(({ op }) => op === name), "Missing prompt example: " + name);
+    if (system.includes("下面是完整的顶层 JSON 示例")) {
+      const exampleStart = system.indexOf("\n{\n") + 1;
+      const exampleEnd = system.indexOf("\n}\n", exampleStart) + 2;
+      const example = JSON.parse(system.slice(exampleStart, exampleEnd));
+      for (const name of ["create_book", "create_entry", "generate_regex", "create_group", "card_rp"]) {
+        check(example.operations.some(({ op }) => op === name), "Missing prompt example: " + name);
+      }
+      const exampleCard = { ...fixtureCard, id: "示例角色卡稳定ID" };
+      const result = planProtocolOperations(example, {
+        protocols: [], books: [], cards: [exampleCard], library: { entries: [], folders: [], groups: [] }, links: [],
+      }, new Set([resourceKey("card", exampleCard.id)]));
+      check(!result.errors.length, "Prompt example failed validation: " + result.errors.join(" "));
+    } else {
+      check(system.includes("本会话已有创作内容") && system.includes("按实际 ID 作局部更新"), "Missing incremental guidance");
     }
-    const exampleCard = { ...fixtureCard, id: "示例角色卡稳定ID" };
-    const result = planProtocolOperations(example, {
-      protocols: [], books: [], cards: [exampleCard], library: { entries: [], folders: [], groups: [] }, links: [],
-    }, new Set([resourceKey("card", exampleCard.id)]));
-    check(!result.errors.length, "Prompt example failed validation: " + result.errors.join(" "));
     check(body.includes("Selected biography") && body.includes("保留开场"), "Selected cross-module content missing.");
     check(!body.includes("UNSELECTED_SECRET") && body.includes("fixture-entry"), "Unexpected context selection.");
     if (holdNext) {
@@ -138,6 +142,9 @@ async function run() {
   await openApp();
   await click("输出协议");
   await click("协同参考与编辑范围");
+  await click("全部展开");
+  await checkLabel("参考 条目 · 档案世界 / 轮次规则");
+  await checkLabel("参考 角色卡 · 档案员");
   await checkLabel("允许编辑 条目 · 档案世界 / 轮次规则");
   await checkLabel("允许编辑 角色卡 · 档案员");
   await click("完成选择");
@@ -214,7 +221,7 @@ async function run() {
   await click("去工作台验证");
   check((await until(() => button("输出协议验证"), "protocol purpose")).getAttribute("aria-pressed") === "true",
     "Protocol shortcut opened the wrong purpose.");
-  check(field("要核对的输出协议", "select")?.value === protocol.id, "Protocol shortcut did not select the current protocol.");
+  check(app.querySelector('button[aria-label="要核对的输出协议"]')?.textContent?.includes(protocol.name), "Protocol shortcut did not select the current protocol.");
   await click("运行测试");
   await until(() => app.querySelector('[aria-label="输出协议验证结果"]')?.textContent?.includes("通过"), "alias verified");
   await click("玩家看到的效果");
@@ -236,7 +243,7 @@ async function run() {
   await until(() => old() === "当前配置的结果", "ordinary run with a protocol remembered");
   check(!app.querySelector('[aria-label="输出协议验证结果"]'), "Ordinary run still checks the saved protocol.");
   await click("输出协议验证");
-  check(field("要核对的输出协议", "select")?.value === protocol.id, "Switching purpose lost the protocol selection.");
+  check(app.querySelector('button[aria-label="要核对的输出协议"]')?.textContent?.includes(protocol.name), "Switching purpose lost the protocol selection.");
 
   await openApp();
   await click("输出协议");

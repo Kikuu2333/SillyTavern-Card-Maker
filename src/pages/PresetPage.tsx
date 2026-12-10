@@ -1,12 +1,23 @@
+import { ResourceSelect } from "../components/ResourceSelect";
 import { useState } from "react";
 import { usePresetCtx } from "../features/preset/presetContext";
 import { useWorkspace } from "../storage/workspaceContext";
-import { presetToJsonText } from "../sillytavern/preset";
+import { parsePreset } from "../sillytavern/preset";
 import { importTextFile, exportTextFile } from "../utils/fileio";
 import LinkPanel from "../components/LinkPanel";
-import type { PresetPrompt } from "../types/preset";
+import type { Preset, PresetPrompt } from "../types/preset";
+import { isRegexScript } from "../sillytavern/regex";
+import { EmbeddedRegexAssociations } from "../features/regex/CardRegexAssociations";
+import { EmbeddedRegexPackagingOptions } from "../features/regex/RegexPackagingOptions";
+import type { RegexPackagingSelection } from "../features/regex/characterRegex";
+import { useRegexLibrary } from "../features/regex/regexContext";
+import { WorldBookDialog } from "../features/worldbook/WorldBookDialog";
+import { defaultPresetRegexPackaging, exportPresetWithRegex, getPresetEmbeddedRegex, packagePresetRegex } from "../features/preset/presetRegex";
 
-export default function PresetPage() {
+export default function PresetPage({ onEditRegex, onTestRegex }: {
+  onEditRegex(id: string): void;
+  onTestRegex(id: string): void;
+}) {
   const {
     presets,
     activePreset,
@@ -22,7 +33,7 @@ export default function PresetPage() {
     removePrompts,
     duplicatePrompts,
     movePrompt,
-    importFromText,
+    importPreset, extractRegex, saveRegexAssociations, error: saveError,
     modifyPromptContent,
   } = usePresetCtx();
   const { pushSnapshot } = useWorkspace();
@@ -30,6 +41,43 @@ export default function PresetPage() {
   const [selected, setSelected] = useState<Set<string>>(new Set());
   const [linkOpen, setLinkOpen] = useState(false);
   const [error, setError] = useState("");
+  const regex = useRegexLibrary();
+  const [incoming, setIncoming] = useState<{ preset: Preset; replace?: Preset; count: number }>();
+  const [extract, setExtract] = useState(true);
+  const [exportSelection, setExportSelection] = useState<RegexPackagingSelection>();
+
+  const handleImport = async (replace?: Preset) => {
+    if (replace?.prompts.some((x) => !x.marker) && !window.confirm("导入将替换当前这个预设的内容，是否继续？")) return;
+    try {
+      const file = await importTextFile(["json"]);
+      if (!file) return;
+      const preset = parsePreset(file.text);
+      const count = getPresetEmbeddedRegex(preset).filter(isRegexScript).length;
+      setError("");
+      setExtract(true);
+      setIncoming({ preset, replace, count });
+    } catch (e) {
+      setError(`导入失败：${e instanceof Error ? e.message : String(e)}`);
+    }
+  };
+
+  const importDialog = incoming && <WorldBookDialog title="导入预设" close={() => setIncoming(undefined)}>
+    <div className="space-y-3 text-sm">
+      <p>识别到 {incoming.count} 条内嵌正则。</p>
+      {incoming.count > 0 && <label className="flex items-center gap-2">
+        <input type="checkbox" checked={extract} onChange={(event) => setExtract(event.target.checked)} />
+        提取为可编辑正则并关联到此预设
+      </label>}
+      <button className="btn btn-primary" disabled={!regex.ready} onClick={() => {
+        if (importPreset(incoming.preset, extract && incoming.count > 0, incoming.replace)) {
+          setSelected(new Set());
+          setExpandedId(null);
+          setIncoming(undefined);
+        } else setError("预设已变化，请重新选择文件。");
+      }}>确认导入</button>
+      {error && <p role="alert">{error}</p>}
+    </div>
+  </WorldBookDialog>;
 
   if (!presets) return null;
 
@@ -37,6 +85,9 @@ export default function PresetPage() {
     return (
       <div className="flex h-full flex-col items-center justify-center gap-4">
         <p className="text-sm text-muted">还没有预设</p>
+        <button className="btn" disabled={!regex.ready} onClick={() => void handleImport()}>导入JSON</button>
+        {error && <p role="alert">{error}</p>}
+        {importDialog}
         <button className="btn btn-primary" onClick={addPreset}>
           + 新建预设
         </button>
@@ -47,31 +98,21 @@ export default function PresetPage() {
   const presetLabel = (p: { name: string }, i: number) =>
     p.name.trim() || `未命名预设 ${i + 1}`;
 
-  const handleImport = async () => {
-    const hasPrompts = activePreset.prompts.some((x) => !x.marker);
-    if (hasPrompts && !window.confirm("导入将替换当前这个预设的内容，是否继续？"))
-      return;
+  const handleExport = async (selection: RegexPackagingSelection) => {
     try {
-      const file = await importTextFile(["json"]);
-      if (!file) return;
-      importFromText(file.text);
+      await exportTextFile((activePreset.name.trim() || "preset") + ".json",
+        exportPresetWithRegex(activePreset, regex.library, selection));
       setError("");
-    } catch (e) {
-      setError(`导入失败：${e instanceof Error ? e.message : String(e)}`);
-    }
-  };
-
-  const handleExport = async () => {
-    try {
-      await exportTextFile(
-        (activePreset.name.trim() || "preset") + ".json",
-        presetToJsonText(activePreset),
-      );
-      setError("");
+      setExportSelection(undefined);
     } catch (e) {
       setError(`导出失败：${e instanceof Error ? e.message : String(e)}`);
     }
   };
+
+  const rawRegex = getPresetEmbeddedRegex(activePreset);
+  const editableCount = regex.library.entries.filter((item) => item.embeddedFromPresetId === activePreset.id &&
+    item.embeddedIndex !== undefined && activePreset.embeddedRegexIds?.[item.embeddedIndex] === item.id).length;
+  const extractableCount = rawRegex.filter(isRegexScript).length;
 
   const handleRemovePreset = () => {
     const idx = presets.findIndex((p) => p.id === activeId);
@@ -110,22 +151,11 @@ export default function PresetPage() {
   return (
     <div className="flex h-full min-h-0 flex-col">
       <div className="flex h-12 shrink-0 flex-nowrap items-center gap-2 overflow-x-auto border-b border-border bg-panel px-4">
-        <select
-          className="max-w-[200px] truncate rounded-md border border-border bg-panel-2 px-2 py-1.5 text-sm font-medium text-text"
-          value={activePreset.id}
-          onChange={(e) => {
-            selectPreset(e.target.value);
-            setSelected(new Set());
-            setExpandedId(null);
-          }}
-          title="切换预设（新建不会删除已有预设）"
-        >
-          {presets.map((p, i) => (
-            <option key={p.id} value={p.id}>
-              {presetLabel(p, i)}
-            </option>
-          ))}
-        </select>
+        <ResourceSelect label="切换预设" value={activePreset.id} onChange={(id) => {
+          selectPreset(id);
+          setSelected(new Set());
+          setExpandedId(null);
+        }} nodes={presets.map((item, index) => ({ id: item.id, key: item.id, label: presetLabel(item, index) }))} />
         <button className="btn" onClick={addPreset}>
           新建
         </button>
@@ -157,10 +187,10 @@ export default function PresetPage() {
         <button className="btn btn-primary" onClick={addPrompt}>
           + 添加 Prompt
         </button>
-        <button className="btn" onClick={() => void handleImport()}>
+        <button className="btn" disabled={!regex.ready} onClick={() => void handleImport(activePreset)}>
           导入JSON
         </button>
-        <button className="btn" onClick={() => void handleExport()}>
+        <button className="btn" disabled={!regex.ready} onClick={() => setExportSelection(defaultPresetRegexPackaging(activePreset))}>
           导出JSON
         </button>
         <button className="btn text-danger" onClick={handleRemovePreset} title="删除当前预设">
@@ -168,9 +198,9 @@ export default function PresetPage() {
         </button>
       </div>
 
-      {error && (
+      {(error || saveError) && (
         <div className="border-b border-border bg-danger/10 px-4 py-2 text-xs text-danger">
-          {error}
+          {error || saveError}
         </div>
       )}
 
@@ -188,7 +218,13 @@ export default function PresetPage() {
         </div>
       )}
 
-      <div className="min-h-0 flex-1 overflow-y-auto p-4">
+      <div className="min-h-0 flex-1 space-y-3 overflow-y-auto p-4">
+        <EmbeddedRegexAssociations key={activePreset.id} label="预设" library={regex.library} ready={regex.ready}
+          associations={activePreset.regexAssociations ?? []} originalCount={rawRegex.length}
+          canExtract={editableCount < extractableCount}
+          status={editableCount ? "已有编辑版" : rawRegex.length ? "仅保留原内嵌数据" : ""}
+          pack={(library, selection) => packagePresetRegex(activePreset, library, selection)}
+          extract={extractRegex} save={saveRegexAssociations} edit={onEditRegex} test={() => onTestRegex(activePreset.id)} />
         <div className="mx-auto max-w-3xl space-y-4 pb-8">
           <div className="card grid grid-cols-3 gap-4 p-4">
             <label className="block">
@@ -261,6 +297,17 @@ export default function PresetPage() {
         </div>
       </div>
 
+      {importDialog}
+      {exportSelection && <WorldBookDialog title="导出预设" close={() => setExportSelection(undefined)} wide>
+        <div className="space-y-3">
+          <EmbeddedRegexPackagingOptions label="本预设" library={regex.library} value={exportSelection}
+            onChange={setExportSelection} originalCount={rawRegex.length} defaults={activePreset.regexAssociations}
+            rows={packagePresetRegex(activePreset, regex.library, exportSelection).rows} />
+          <p className="text-xs text-muted">华灯会把导入的预设正则放入默认关闭的分组，启用后请核对实际匹配与显示。</p>
+          {error && <p role="alert">{error}</p>}
+          <button className="btn btn-primary" onClick={() => void handleExport(exportSelection)}>导出预设 JSON</button>
+        </div>
+      </WorldBookDialog>}
       {linkOpen && (
         <LinkPanel
           self={{ kind: "preset", id: activePreset.id }}

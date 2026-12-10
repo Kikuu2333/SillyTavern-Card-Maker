@@ -1,3 +1,4 @@
+import { ResourceSelect } from "../components/ResourceSelect";
 import { useState, type ReactNode } from "react";
 import type { OutputField, OutputProtocol } from "../types/protocol";
 import { WorldBookDialog } from "../features/worldbook/WorldBookDialog";
@@ -193,12 +194,9 @@ export default function ProtocolPage({ onWorkbench, onReview }: {
       <section className="card space-y-3 p-4" aria-label="编辑输出协议">
         <div className="flex flex-wrap items-end gap-2">
           <div className="min-w-48 flex-1">
-            <Field label="输出协议"><select className="input" value={protocol?.id ?? ""} onChange={(event) => {
-              setActiveId(event.target.value); setKind("normal");
-            }}>
-              {!protocol && <option value="">暂无输出协议</option>}
-              {protocols.map(({ id, name }) => <option key={id} value={id}>{name}</option>)}
-            </select></Field>
+            <ResourceSelect label="切换输出协议" value={protocol?.id ?? ""}
+              nodes={protocols.map(({ id, name }) => ({ id, key: id, label: name }))}
+              onChange={(id) => { setActiveId(id); setKind("normal"); }} />
           </div>
           <button className="btn btn-primary" disabled={!value} onClick={() => setDraft({ data: newProtocol() })}>新建输出协议</button>
           {protocol && <>

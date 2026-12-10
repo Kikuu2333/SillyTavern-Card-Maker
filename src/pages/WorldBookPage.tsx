@@ -1,3 +1,4 @@
+import { ResourceSelect } from "../components/ResourceSelect";
 import { useMemo, useRef, useState, type DragEvent } from "react";
 import { WorldBookReviewDialog } from "../features/worldbook/WorldBookReviewDialog";
 import { WorldBookPrecisionEditor } from "../features/worldbook/WorldBookPrecisionEditor";
@@ -27,7 +28,7 @@ function bookLabel(book: WorldBook, i: number) {
   return book.name.trim() || `未命名世界书 ${i + 1}`;
 }
 
-export default function WorldBookPage({ visible }: { visible: boolean }) {
+export default function WorldBookPage({ visible, simulate }: { visible: boolean; simulate(bookId: string, entryId: string): void }) {
   const wb = useWorldBookCtx();
   const [fileOpen, setFileOpen] = useState(false);
   const [batchSelection, setBatchSelection] = useState<Set<string>>();
@@ -86,6 +87,7 @@ export default function WorldBookPage({ visible }: { visible: boolean }) {
           wb={wb}
           openFiles={() => setFileOpen(true)}
           openBatch={openBatch}
+          simulate={(id) => simulate(book.id, id)}
         />
       ) : (
         <div className="flex flex-1 flex-col items-center justify-center gap-4">
@@ -133,12 +135,13 @@ export default function WorldBookPage({ visible }: { visible: boolean }) {
   );
 }
 
-function WorldBookEditor({ book, books, wb, openFiles, openBatch }: {
+function WorldBookEditor({ book, books, wb, openFiles, openBatch, simulate }: {
   book: WorldBook;
   books: WorldBook[];
   wb: Editor;
   openFiles(): void;
   openBatch(): void;
+  simulate(id: string): void;
 }) {
   const { pushSnapshot } = useWorkspace();
   const [search, setSearch] = useState("");
@@ -241,6 +244,7 @@ function WorldBookEditor({ book, books, wb, openFiles, openBatch }: {
   const renderEntry = (entry: WorldBookEntry, path?: string) => (
     <EntryCard
       entry={entry}
+      simulate={() => simulate(entry.id)}
       path={path}
       selected={selected.has(entry.id)}
       onToggleSelect={() => toggleSelect(entry.id)}
@@ -308,14 +312,8 @@ function WorldBookEditor({ book, books, wb, openFiles, openBatch }: {
   return (
     <>
       <div className="flex h-12 shrink-0 flex-nowrap items-center gap-2 overflow-x-auto border-b border-border bg-panel px-4">
-        <select
-          className="max-w-[200px] truncate rounded-md border border-border bg-panel-2 px-2 py-1.5 text-sm font-medium text-text"
-          value={book.id}
-          onChange={(e) => wb.selectBook(e.target.value)}
-          aria-label="切换世界书"
-        >
-          {books.map((b, i) => <option key={b.id} value={b.id}>{bookLabel(b, i)}（{b.entries.length} 条）</option>)}
-        </select>
+        <ResourceSelect label="切换世界书" value={book.id} onChange={wb.selectBook}
+          nodes={books.map((item, index) => ({ id: item.id, key: item.id, label: bookLabel(item, index), search: item.entries.length + " 条" }))} />
         <button className="btn shrink-0" onClick={wb.addBook}>新建书</button>
         <button className="btn shrink-0" onClick={wb.duplicateBook}>复制书</button>
         <button className="btn btn-ghost shrink-0" onClick={() => setLinkOpen(true)}>🔗 联动</button>
@@ -496,6 +494,7 @@ function EntryCard({
   onDragEnd,
   drop,
   onRemove,
+  simulate,
 }: {
   entry: WorldBookEntry;
   selected: boolean;
@@ -511,6 +510,7 @@ function EntryCard({
   onDragEnd(): void;
   drop: ReturnType<typeof dropEvents>;
   onRemove(): void;
+  simulate(): void;
 }) {
   const [aiOpen, setAiOpen] = useState(false);
   const title = entry.name || entry.keys.join(" / ") || "未命名条目";
@@ -550,6 +550,7 @@ function EntryCard({
         >
           移动 / 排序
         </button>
+        <button type="button" className="btn" onClick={(event) => { event.stopPropagation(); simulate(); }}>模拟 RP</button>
         <DragHandle
           label={`拖动条目「${title}」`}
           onDragStart={onDragHandle}

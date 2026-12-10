@@ -2,6 +2,7 @@ import { CHARACTER_TEXT_FIELDS, type CharacterCard } from "../../types/character
 import type { OutputField, OutputProtocol, RegexProtocolBinding } from "../../types/protocol";
 import type { RegexAssociation, RegexLibrary } from "../../types/regex";
 import { newWorldBook, type WorldBook } from "../../types/worldbook";
+import type { Preset } from "../../types/preset";
 import type { Link } from "../../storage/workspace";
 import { asRecord } from "../../utils/json";
 import { planRegexOperations, regexFields } from "../regex/regexAiOperations";
@@ -15,6 +16,7 @@ export interface ProtocolWorkspace {
   library: RegexLibrary;
   cards: CharacterCard[];
   links: Link[];
+  presets?: Preset[];
 }
 export type ResourceKind = "protocol" | "book" | "entry" | "script" | "group" | "card" | "field";
 export const resourceKey = (kind: ResourceKind, ...ids: string[]) => JSON.stringify([kind, ...ids]);
@@ -35,6 +37,8 @@ export interface ProtocolPlan {
   rows: PlanResource[];
   errors: string[];
   destructive: boolean;
+  createdKeys?: string[];
+  authorization?: { key: string; operations: string[] }[];
 }
 
 const protocolKeys = ["name", "description", "format", "blockTag"];
@@ -157,11 +161,14 @@ function verifyNewReferences(before: ProtocolWorkspace, after: ProtocolWorkspace
 }
 
 export function planProtocolOperations(response: Record<string, unknown>, before: ProtocolWorkspace,
-  authorized?: ReadonlySet<string>): ProtocolPlan {
+  authorized?: ReadonlySet<string>, authorizationReview = false, readable?: ReadonlySet<string>): ProtocolPlan {
   let { protocols, books, library, cards } = before;
   const errors: string[] = [];
   const temps = new Map<string, { kind: ResourceKind; id: string }>();
   const created = new Set<string>();
+  const missing = new Map<string, Set<string>>();
+  let currentOperation = "";
+  let requiresBody = false;
   const touchedProtocols = new Set<string>();
   const touchedBindings = new Set<string>();
   const find = <T extends { id: string }>(items: T[], id: string) => {
@@ -177,7 +184,14 @@ export function planProtocolOperations(response: Record<string, unknown>, before
   };
   const allow = (kind: ResourceKind, id: string, parentId?: string) => {
     const key = parentId === undefined ? resourceKey(kind, id) : resourceKey(kind, parentId, id);
-    if (authorized && !authorized.has(key) && !created.has(key)) throw new Error("资源未选为本次创作目标：" + id + "。");
+    const cardKey = kind === "field" && parentId ? resourceKey("card", parentId) : undefined;
+    const editAllowed = !authorized || authorized.has(key) || !!cardKey && authorized.has(cardKey);
+    const readAllowed = !requiresBody || !readable || readable.has(key) || !!cardKey && readable.has(cardKey);
+    if (created.has(key) || editAllowed && readAllowed) return;
+    if (!authorizationReview) throw new Error("资源未选为本次创作目标：" + id + "。");
+    const changes = missing.get(key) ?? new Set();
+    changes.add(currentOperation);
+    missing.set(key, changes);
   };
   const register = (kind: ResourceKind, id: string, value?: unknown, parentId?: string) => {
     if (value !== undefined) {
@@ -299,7 +313,11 @@ export function planProtocolOperations(response: Record<string, unknown>, before
       if (op === "patch_card") {
         const field = CHARACTER_TEXT_FIELDS.find((name) => name === operation.field);
         if (!field) throw new Error("需要明确的角色卡文本字段。");
-        if (!authorized?.has(resourceKey("field", card.id, field))) allow("card", card.id);
+        if (authorized?.has(resourceKey("field", card.id, field)) || readable && !readable.has(resourceKey("card", card.id))) {
+          allow("field", field, card.id);
+        } else {
+          allow("card", card.id);
+        }
         cards = replace(cards, { ...card, [field]: changeText(card[field], operation) });
       } else {
         allow("card", card.id);
@@ -383,6 +401,9 @@ export function planProtocolOperations(response: Record<string, unknown>, before
       try {
         const operation = object(raw);
         op = operationType(operation);
+        currentOperation = op;
+        requiresBody = ["patch_text", "patch_entry", "patch_card", "append_entry", "generate_regex"].includes(op) ||
+          op === "update_script" && Object.keys(asRecord(operation.fields)).some((key) => key === "replaceString" || key === "findRegex");
         apply(operation, op);
       } catch (error) {
         throw new Error("操作 " + (index + 1) + (op ? "（" + op + "）" : " ") +
@@ -406,15 +427,20 @@ export function planProtocolOperations(response: Record<string, unknown>, before
         for (const mapping of binding.captures) find(protocol.fields, mapping.fieldId);
       }
     }
-    verifyNewReferences(before, { protocols, books, library, cards, links: before.links });
+    verifyNewReferences(before, { ...before, protocols, books, library, cards });
   } catch (error) {
     errors.push(error instanceof Error ? error.message : String(error));
   }
-  const after = errors.length ? before : { protocols, books, library, cards, links: before.links };
-  const rows = planChanges(before, after);
+  const preview = errors.length ? before : { ...before, protocols, books, library, cards };
+  const rows = planChanges(before, preview);
+  const authorization = errors.length ? [] : [...missing].map(([key, operations]) => ({ key, operations: [...operations] }));
+  const createdKeys = rows.flatMap(({ kind, id, parentId, deleted }) => {
+    const key = kind === "entry" ? resourceKey(kind, parentId!, id) : resourceKey(kind, id);
+    return !deleted && created.has(key) ? [key] : [];
+  });
   const destructive = rows.some((row) => row.deleted || row.kind === "protocol" &&
     row.changes.some(({ path, before: old, after: next }) => path.startsWith("fields.") && old !== undefined && next === undefined));
-  return { before, after, rows, errors, summary: typeof response.summary === "string" ? response.summary : "", destructive };
+  return { before, after: authorization.length ? before : preview, rows, errors, authorization, createdKeys, summary: typeof response.summary === "string" ? response.summary : "", destructive };
 }
 
 function diffValues(before: unknown, after: unknown, path = ""): PlanChange[] {
@@ -458,4 +484,4 @@ export function planChanges(before: ProtocolWorkspace, after: ProtocolWorkspace)
 }
 
 export const sameProtocolWorkspace = (a: ProtocolWorkspace, b: ProtocolWorkspace) =>
-  a.protocols === b.protocols && a.books === b.books && a.library === b.library && a.cards === b.cards && a.links === b.links;
+  a.protocols === b.protocols && a.books === b.books && a.library === b.library && a.cards === b.cards && a.links === b.links && a.presets === b.presets;
