@@ -16,7 +16,7 @@ export function useAuthoringSources(feature: FeatureKey) {
     : feature === "worldbook" ? activeBook?.id : feature === "preset" ? activePreset?.id : undefined;
   const workspace = workspaceOf(feature);
   const files = useWorkspaceFiles(workspace);
-  const sourceRef = useMemo(() => feature === "json" || feature === "regex" || !id ? undefined : { kind: feature, id }, [feature, id]);
+  const sourceRef = useMemo(() => feature === "json" || feature === "regex" || feature === "protocol" || !id ? undefined : { kind: feature, id }, [feature, id]);
   const injection = useMemo(() => normalizeLinkInjection(settings.linkInjection), [settings.linkInjection]);
   const active = activeSkillIds(feature);
   const sources = useMemo(() => ({

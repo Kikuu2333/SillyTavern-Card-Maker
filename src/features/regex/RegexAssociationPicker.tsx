@@ -45,13 +45,13 @@ export function RegexAssociationOrder({ library, associations, onChange }: {
       const group = groups.get(ref.id);
       return {
         key, name: group?.name || (group ? "未命名正则组" : "正则组已失效"),
-        detail: "动态引用" + (group ? " · " + group.scriptIds.filter((id) => entries.has(id)).length + " 条成员" : ""),
+        detail: "跟随整组更新" + (group ? " · " + group.scriptIds.filter((id) => entries.has(id)).length + " 条成员" : ""),
       };
     }
     const entry = entries.get(ref.id);
     return {
       key, name: entry ? regexLabel(entry.script.scriptName) : "正则资源已失效",
-      detail: (ref.copied ? "独立副本" : "逐条共享") + (entry?.script.disabled ? " · 禁用" : ""),
+      detail: (ref.copied ? "独立副本" : "共享这条正则") + (entry?.script.disabled ? " · 禁用" : ""),
     };
   });
   return <RegexOrderList rows={rows} label="关联执行顺序"

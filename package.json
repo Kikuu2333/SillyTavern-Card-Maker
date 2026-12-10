@@ -19,7 +19,9 @@
     "test:regex-browser": "node test/run-browser.mjs regex",
     "test:worldbook-ai": "esbuild src/features/worldbook/aiOperations.ts src/features/worldbook/undoAiOperations.ts src/ai/authoringContext.ts src/ai/prompts.ts src/features/worldbook/folders.ts src/sillytavern/worldbook.ts --bundle --platform=node --format=esm --outdir=test --entry-names=tmp-book-ai-[name] --out-extension:.js=.mjs && node --test test/worldbook-ai.mjs",
     "test:regex-workbench": "esbuild src/features/regex/workbenchData.ts src/features/regex/workbenchEngine.ts src/features/regex/regexAiOperations.ts src/features/regex/regexTestEngine.ts src/features/regex/characterRegex.ts --bundle --platform=node --format=esm --outdir=test --entry-names=tmp-workbench-[name] --out-extension:.js=.mjs && node --test test/regex-workbench.mjs",
-    "test:regex-workbench-browser": "node test/run-browser.mjs workbench"
+    "test:regex-workbench-browser": "node test/run-browser.mjs workbench",
+    "test:output-protocol": "esbuild test/output-protocol.test.ts --bundle --platform=node --format=esm --outfile=test/tmp-output-protocol.mjs && node --test test/tmp-output-protocol.mjs",
+    "test:output-protocol-browser": "node test/run-browser.mjs protocol"
   },
   "dependencies": {
     "@tailwindcss/vite": "^4.3.3",

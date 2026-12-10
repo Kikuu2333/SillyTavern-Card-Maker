@@ -44,6 +44,8 @@ jobs:
           pnpm test:regex-browser
           pnpm test:regex-workbench
           pnpm test:regex-workbench-browser
+          pnpm test:output-protocol
+          pnpm test:output-protocol-browser
       - name: Build Windows installer
         run: pnpm tauri build --bundles nsis -- --locked
       - uses: actions/upload-artifact@v4

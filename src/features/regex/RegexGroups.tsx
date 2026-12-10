@@ -1,4 +1,5 @@
 import { useState } from "react";
+import { ProtocolPicker } from "../protocol/ProtocolAssociations";
 import { useCharacterCtx } from "../character/characterContext";
 import { regexJson } from "../../sillytavern/regex";
 import { exportTextFile } from "../../utils/fileio";
@@ -17,7 +18,7 @@ export function RegexGroups({ onClose }: { onClose(): void }) {
   const [error, setError] = useState("");
   const group = library.groups.find(({ id }) => id === activeId) ?? library.groups[0];
   const affected = group ? cardsReferencingRegexGroups(cards ?? [], new Set([group.id])) : [];
-  const impact = affected.length ? "动态引用此组的角色卡：" + regexImpactCardNames(affected) + "。" : "";
+  const impact = affected.length ? "会跟随本组更新的角色卡：" + regexImpactCardNames(affected) + "。" : "";
 
   const selectGroup = (scriptIds: string[]) => {
     if (!group || cards === null) return;
@@ -29,6 +30,7 @@ export function RegexGroups({ onClose }: { onClose(): void }) {
   return (
     <WorldBookDialog title="正则组管理" close={onClose} wide>
       <div className="space-y-3">
+        <p className="text-xs text-muted">把经常一起使用的正则放进同一组并排好顺序。工作台可一次加入整组，角色卡也可以跟随整组更新。</p>
         <div className="flex flex-wrap items-end gap-2">
           <label className="min-w-32 flex-1">
             <span className="label">正则组</span>
@@ -72,6 +74,11 @@ export function RegexGroups({ onClose }: { onClose(): void }) {
         </form>}
         {group && <>
           {impact && <p className="text-xs text-muted">{impact}</p>}
+          <ProtocolPicker label="整组配合使用的输出协议"
+            help="记录这组规则服务哪种输出格式。需核对具体字段时，还要在对应的单条正则里指定字段来源。" ids={group.outputProtocolIds} change={(outputProtocolIds) =>
+            updateLibrary((current) => ({ ...current,
+              groups: current.groups.map((item) => item.id === group.id ? { ...item, outputProtocolIds } : item),
+            }))} />
           <RegexPicker library={library} ids={group.scriptIds} onChange={selectGroup} />
           <RegexOrder library={library} ids={group.scriptIds} onChange={selectGroup} />
           <button className="btn" disabled={!group.scriptIds.length} onClick={() => {

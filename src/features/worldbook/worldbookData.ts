@@ -6,6 +6,7 @@ import {
   type WorldBook,
   type WorldBookEntry,
 } from "../../types/worldbook";
+import { stringIds } from "../protocol/protocolData";
 import { genId } from "../../utils/id";
 
 function record(value: unknown): Record<string, unknown> {
@@ -41,6 +42,7 @@ export function normalizeWorldBook(input: unknown): WorldBook {
           ? e.position : "before";
       return {
         id,
+        ...(Array.isArray(e.outputProtocolIds) ? { outputProtocolIds: stringIds(e.outputProtocolIds) } : {}),
         ...(typeof e.sourceId === "number" || typeof e.sourceId === "string" ? { sourceId: e.sourceId } : {}),
         ...(typeof e.sourceComment === "string" ? { sourceComment: e.sourceComment } : {}),
         ...(typeof e.embeddedEntryIndex === "number" && Number.isInteger(e.embeddedEntryIndex) && e.embeddedEntryIndex >= 0

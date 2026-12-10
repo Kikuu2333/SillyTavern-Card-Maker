@@ -29,6 +29,7 @@ export function CardRegexAssociations({ card, library, ready, extract, save, edi
   return (
     <section className="card space-y-2 p-3">
       <h2 className="text-sm font-semibold">角色卡正则</h2>
+      <p className="text-xs text-muted">这里决定本卡默认带哪些正则及其顺序。点击「测试角色卡正则」可按这个顺序预览，导出时还可另选。</p>
       <p className="text-xs text-muted">
         原内嵌 {original.length} 条 · 已关联 {rows.filter(({ resourceId }) => resourceId !== undefined).length} 条
         {" · 默认导出 " + rows.length + " 条"}
@@ -67,7 +68,7 @@ function AssociationDialog({ card, library, close, save }: {
   return (
     <WorldBookDialog title="管理角色卡正则" close={close} wide>
       <div className="space-y-3">
-        <p className="text-xs text-muted">动态引用会同步组成员和顺序。展开后按当前顺序逐条共享。独立副本可单独编辑。同一脚本按首次出现的位置封装。</p>
+        <p className="text-xs text-muted">跟随整组适合以后同步组的成员与顺序。逐条选用会共享单条正则的内容。复制一份适合只为本卡改动。重复选中的正则只按第一次出现的位置写入。</p>
         <RegexAssociationPicker library={draft} associations={associations} onChange={setAssociations} onCopy={(sources) => {
           const created = orderedRegexResources(draft, sources).map(copyRegexResource);
           setCopies([...copies, ...created]);

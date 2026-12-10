@@ -27,7 +27,7 @@ export interface ApiProfile {
   modelContextTokens?: Record<string, number>;
 }
 
-export type FeatureKey = "character" | "worldbook" | "preset" | "regex" | "json";
+export type FeatureKey = "character" | "worldbook" | "preset" | "regex" | "protocol" | "json";
 
 /** 思考强度（reasoning effort / thinking budget） */
 export type ReasoningEffort = "off" | "low" | "medium" | "high";

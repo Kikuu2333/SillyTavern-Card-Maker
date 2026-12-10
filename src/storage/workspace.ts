@@ -1,3 +1,4 @@
+import type { OutputProtocol } from "../types/protocol";
 import type { RegexLibrary, RegexTextTemplate, RegexWorkbenchState } from "../types/regex";
 import { isTauri } from "../utils/fileio";
 import type { ApiProfile, FeatureKey } from "../ai/types";
@@ -151,6 +152,7 @@ export interface Workspace {
   /** 多角色卡工作区 */
   characters?: unknown[];
   activeCharacterId?: string;
+  outputProtocols?: OutputProtocol[];
   regexLibrary?: RegexLibrary;
   regexTemplates?: RegexTextTemplate[];
   regexWorkbench?: RegexWorkbenchState;
@@ -221,11 +223,8 @@ export async function loadWorkspace(): Promise<Workspace> {
 
 async function persist(ws: Workspace): Promise<void> {
   if (isTauri()) {
-    const { writeTextFile, mkdir, exists } = await import("@tauri-apps/plugin-fs");
-    const { appDataDir, join } = await import("@tauri-apps/api/path");
-    const dir = await appDataDir();
-    if (!(await exists(dir))) await mkdir(dir, { recursive: true });
-    await writeTextFile(await join(dir, "workspace.json"), JSON.stringify(ws, null, 2));
+    const { invoke } = await import("@tauri-apps/api/core");
+    await invoke("write_workspace_snapshot", { content: JSON.stringify(ws, null, 2) });
   } else {
     localStorage.setItem(LOCALSTORAGE_KEY, JSON.stringify(ws));
   }

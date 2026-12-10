@@ -4,6 +4,7 @@ import { useWorkspace } from "../../storage/workspaceContext";
 import type { CharacterCard } from "../../types/character";
 import type { RegexLibrary, RegexSample, RegexTestResult, RegexTextTemplate } from "../../types/regex";
 import type { ChatPanelController } from "../character/characterContext";
+import { useProtocols } from "../protocol/protocolContext";
 import { cardRegexAssociations } from "./characterRegex";
 import { listRegexReferences, regexAiRules, targetContext, testReferencePart } from "./regexAiContext";
 import { copyPlanScripts, planRegexOperations, sampleResult, type RegexAiPlan, type RegexAiScope, type RegexAiSelection } from "./regexAiOperations";
@@ -25,6 +26,7 @@ export interface RegexReviewTest {
 
 export function useRegexAuthoring(work: ReturnType<typeof useRegexWorkbench>, cards: readonly CharacterCard[]) {
   const { library, updateLibrary } = useRegexLibrary();
+  const { protocols } = useProtocols();
   const { customPrompts } = useWorkspace();
   const [review, setReview] = useState<RegexAiReview>();
   const [scope, setScope] = useState<RegexAiScope>("any");
@@ -43,7 +45,11 @@ export function useRegexAuthoring(work: ReturnType<typeof useRegexWorkbench>, ca
   const active = library.entries.find(({ id }) => id === work.state.scriptId);
   const selected = selection?.resourceId === active?.id ? selection : undefined;
   const target = { id: active?.id ?? "", scope, selection: selected };
-  const items = useMemo(() => listRegexReferences(library, cards, work.templates), [cards, library, work.templates]);
+  const items = useMemo(() => [
+    ...listRegexReferences(library, cards, work.templates),
+    ...protocols.map((protocol) => ({ kind: "protocol" as const, key: JSON.stringify(["protocol", protocol.id]),
+      label: "协议 · " + protocol.name, content: () => protocol, members: undefined })),
+  ], [cards, library, work.templates, protocols]);
   const manualIds = new Set(manual);
   function referenceContext() {
     const checked = items.filter(({ key, kind }) => referenceMode === "full" ? kind !== "field" :

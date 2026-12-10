@@ -1,5 +1,6 @@
 import { newRegexScript } from "../src/sillytavern/regex";
 import { emptyCharacterCard } from "../src/types/character";
+import { fixtureProtocol } from "./protocol-fixtures";
 import { newWorldBook, newEntry } from "../src/types/worldbook";
 
 const MAX_WAIT = 8000;
@@ -47,6 +48,7 @@ async function value(label: string, value: string, tag = "textarea") {
   element.dispatchEvent(new Event(tag === "select" ? "change" : "input", { bubbles: true }));
   await wait(45);
 }
+const outcome = () => app.querySelector('[aria-label="测试结果预览"] [role="status"]')?.textContent;
 const frames = () => [...app.querySelectorAll<HTMLIFrameElement>('iframe[title="隔离的玩家视图"]')].filter(visible);
 async function loadApp() {
   const loaded = new Promise<void>((resolve) => panel.addEventListener("load", () => resolve(), { once: true }));
@@ -81,7 +83,10 @@ worldbook.name = "Fixture World";
 worldbook.entries.push({ ...newEntry(), name: "Read-only entry", content: "Fixture output rule" });
 
 async function run() {
+  const protocol = fixtureProtocol();
   localStorage.setItem(key, JSON.stringify({
+    outputProtocols: [protocol],
+    regexWorkbench: { purpose: "test", protocolId: protocol.id },
     characters: [card], activeCharacterId: card.id, worldbooks: [worldbook], activeWorldBookId: worldbook.id,
     regexLibrary: {
       entries: [a, script("html", "Second", markup), script("large", "Third", huge)],
@@ -96,8 +101,31 @@ async function run() {
   await loadApp();
   await click("正则");
   await click("测试工作台");
+  check((await until(() => button("普通正则测试"), "regular testing purpose")).getAttribute("aria-pressed") === "true",
+    "Regular testing is not selected");
+  check(!input("要核对的输出协议", "select"), "Ordinary testing demands a protocol");
+  const advanced = await until(() => [...app.querySelectorAll<HTMLDetailsElement>("details")].find((item) =>
+    visible(item) && item.querySelector("summary")?.textContent?.trim().startsWith("高级设置")), "advanced test settings");
+  check(!advanced.open && advanced.textContent?.includes("每条正则的等待上限") && advanced.textContent.includes("测试用占位符值"),
+    "Advanced controls must be grouped in a section that starts closed");
+  panel.style.width = "1024px";
+  await wait(50);
+  const controls = app.querySelector('[aria-label="统一正则测试工作台"]')!;
+  check(controls.scrollWidth <= controls.clientWidth, "Test controls overflow the minimum desktop width");
+  panel.style.width = "1350px";
   await value("测试正则", "a", "select");
   await value("测试原文", "raw");
+  await click("运行测试");
+  await until(() => input("替换后的文字")?.value === "First card" && outcome() === "当前配置的结果", "ordinary test result");
+  advanced.querySelector("summary")?.click();
+  await value("每条正则的等待上限", "1600", "input");
+  await until(() => outcome() === "上次结果已过期", "timeout change marks previous result");
+  await value("每条正则的等待上限", "1500", "input");
+  advanced.querySelector("summary")?.click();
+  await click("美化预览");
+  check(!input("要核对的输出协议", "select"), "Player preview demands a protocol");
+  check(button("玩家看到的效果")?.getAttribute("aria-pressed") === "true", "Preview did not select the player view");
+  await click("替换后的文字");
   await click("另存为模板");
   await value("模板名称", "Reusable input", "input");
   await click("保存模板");
@@ -106,7 +134,7 @@ async function run() {
   check(settings().regexTemplates[0].input === "raw", "Temporary edits changed template");
   await click("恢复模板原文");
   check(input("测试原文")?.value === "raw", "Restore template original failed");
-  await click("独立对比");
+  await click("对比多个方案");
   for (const id of ["a", "html", "large"]) {
     await click("添加方案");
     const selectors = [...app.querySelectorAll<HTMLSelectElement>('[aria-label="添加测试正则、组或角色卡"]')].filter(visible);
@@ -114,11 +142,11 @@ async function run() {
     select.value = "script:" + id;
     select.dispatchEvent(new Event("change", { bubbles: true }));
   }
-  await click("运行工作台测试");
+  await click("运行测试");
   let started = performance.now();
   await until(() => [...app.querySelectorAll<HTMLTextAreaElement>("textarea")].some((item) => item.value === huge), "complete large source");
   metrics.sourceMs = Math.round(performance.now() - started);
-  await click("玩家视图");
+  await click("玩家看到的效果");
   started = performance.now();
   const loaded = await until(() => frames().length === 3 && frames(), "three HTML previews");
   const html = loaded[1].srcdoc;
@@ -131,25 +159,34 @@ async function run() {
   check(loaded.every((frame) => frame.contentDocument === null), "Preview shares app origin");
   metrics.previewMs = Math.round(performance.now() - started - 250);
   metrics.renderedChars = huge.length;
-  await click("桌面 1040");
+  await click("桌面宽度");
   check(frames()[2].style.width === "1040px", "Desktop width failed");
-  await click("移动端 390");
+  await click("手机宽度");
   check(frames()[2].style.width === "390px", "Mobile width failed");
   for (let index = 0; index < 3; index++) {
-    await click("AI 视图");
+    await click("发给模型的文字");
     check(frames().length === 0, "Player frames retained outside player view");
-    await click("玩家视图");
+    await click("玩家看到的效果");
     await until(() => frames().length === 3, "previews after switching");
   }
+  check(outcome() === "当前配置的结果", "Display-only controls expired the run");
   await value("测试原文", "changed");
-  await click("运行工作台测试");
-  await until(() => !app.body.textContent?.includes("配置已更改。"), "second comparison run");
+  await until(() => outcome() === "上次结果已过期", "edited original marks previous result");
+  await click("运行测试");
+  await until(() => outcome() === "当前配置的结果", "second comparison run");
+  await click("正则编辑");
+  await value("替换内容", "First card edited");
+  await click("测试工作台");
+  await until(() => outcome() === "上次结果已过期", "edited script marks previous result");
+  await click("正则编辑");
+  await value("替换内容", a.script.replaceString);
+  await click("测试工作台");
   await click("角色卡");
   check(frames().length === 0, "Hidden previews retained after page switch");
   await click("测试角色卡正则");
-  await click("运行工作台测试");
-  await until(() => frames().length === 1, "card group execution");
-  check(frames()[0].srcdoc.includes("First card"), "Card dynamic group not executed");
+  await click("运行测试");
+  await until(() => outcome() === "当前配置的结果" && frames().length === 1 && frames()[0].srcdoc.includes("First card"),
+    "card group executed with the current configuration");
   await click("世界书");
   await click("正则");
   check(input("测试原文")?.value === "changed", "Input lost after switching page");
@@ -241,6 +278,8 @@ async function run() {
   await until(() => input("测试原文")?.value === "changed", "Input restored on reload");
   check(settings().regexTemplates[0].input === "raw", "Template lost on reload");
   check(settings().regexWorkbench.width === 390, "Preview width lost on reload");
+  check(button("美化预览")?.getAttribute("aria-pressed") === "true", "Preview purpose lost on reload");
+  check(settings().regexWorkbench.protocolId === protocol.id, "Ordinary and preview modes erased the saved protocol");
   await click("AI 创作");
   await until(() => app.body.textContent?.includes("保留原预期并修复替换"), "chat restored");
 }

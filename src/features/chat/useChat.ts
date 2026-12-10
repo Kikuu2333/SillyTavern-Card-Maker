@@ -213,6 +213,7 @@ export function useChat(feature: FeatureKey) {
     abortRef.current = controller;
 
     // 计时：思考 = 首个 reasoning 到首个正文；首字 = 请求到首个正文；总 = 整次请求
+    const keepReasoning = feature !== "protocol";
     const startedAt = performance.now();
     let thinkingStart: number | null = null;
     let thinkingMs: number | null = null;
@@ -227,10 +228,10 @@ export function useChat(feature: FeatureKey) {
             thinkingMs = performance.now() - thinkingStart;
           appendDelta(d);
         },
-        onReasoning: (d) => {
+        onReasoning: keepReasoning ? (d) => {
           if (thinkingStart === null) thinkingStart = performance.now();
           appendReasoning(d);
-        },
+        } : undefined,
       });
       const elapsed = performance.now() - startedAt;
       const firstMs = firstTokenAt !== null ? firstTokenAt - startedAt : undefined;
@@ -263,8 +264,10 @@ export function useChat(feature: FeatureKey) {
           ),
           {
             ...last,
-            reasoning: res.reasoning || last.reasoning,
-            thinkingMs: thinkingMs ?? (res.reasoning ? elapsed : undefined),
+            ...(keepReasoning && {
+              reasoning: res.reasoning || last.reasoning,
+              thinkingMs: thinkingMs ?? (res.reasoning ? elapsed : undefined),
+            }),
             elapsedMs: elapsed,
             usage: usage ? { ...usage, ...(last.usage ?? {}) } : last.usage,
           },

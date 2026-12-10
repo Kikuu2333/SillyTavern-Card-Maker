@@ -39,6 +39,7 @@ export function RegexTemplates({ templates, state, saveTemplates, load, draft, o
   return (
     <WorldBookDialog title="公共原文模板库" close={onClose} wide>
       <section className="space-y-3">
+        <p className="text-xs text-muted">把常用原文和测试条件存起来，多条正则都能用。填入工作台后，可随意改测试原文，手动覆盖或另存时才会修改模板库。</p>
         <div className="flex flex-wrap items-center gap-2">
           <button className="btn" onClick={() => setEditing(newTemplate(""))}>新建模板</button>
           <button className="btn" onClick={() => fileAction(async () => {
@@ -60,7 +61,7 @@ export function RegexTemplates({ templates, state, saveTemplates, load, draft, o
         <ul className="max-h-56 space-y-1 overflow-auto">
           {filtered.map((template) => <li className="flex items-center gap-2 rounded bg-panel-2 p-2" key={template.id}>
             <span className="min-w-0 flex-1 truncate text-sm">{template.name}{template.category && " · " + template.category}</span>
-            <button className="btn" onClick={() => { load(template); onClose(); }}>调用</button>
+            <button className="btn" onClick={() => { load(template); onClose(); }}>填入工作台</button>
             <button className="btn" onClick={() => setEditing(template)}>编辑</button>
             <button className="btn" onClick={() => setEditing({
               ...template, id: newTemplate("").id, name: template.name + " 副本", createdAt: Date.now(),
@@ -83,7 +84,7 @@ export function RegexTemplates({ templates, state, saveTemplates, load, draft, o
             onChange={(event) => patch({ description: event.target.value })} /></label>
           <label className="block text-xs">原始文本<textarea className="textarea font-mono" rows={7} value={editing.input}
             onChange={(event) => patch({ input: event.target.value })} /></label>
-          {editing.options && <button className="btn" onClick={() => patch({ options: undefined })}>移除附带的模拟设置</button>}
+          {editing.options && <button className="btn" onClick={() => patch({ options: undefined })}>只保存原文，移除测试条件</button>}
           <button className="btn btn-primary" disabled={!editing.name.trim()} onClick={store}>保存模板</button>
         </div>}
       </section>

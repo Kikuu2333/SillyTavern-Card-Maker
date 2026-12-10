@@ -19,6 +19,7 @@ export interface WorldBookEntry {
   id: string;
   /** 导入文件的条目标识和独立备注。编辑器仍用自己的稳定 ID。 */
   sourceId?: number | string;
+  outputProtocolIds?: string[];
   sourceComment?: string;
   /** 原卡内嵌条目的位置，供重新封装时保留客户端专有字段。 */
   embeddedEntryIndex?: number;

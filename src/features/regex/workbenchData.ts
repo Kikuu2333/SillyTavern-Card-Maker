@@ -52,11 +52,18 @@ export function readWorkbench(value: unknown): RegexWorkbenchState {
     seen.add(id);
     return { id, name: text(item.name, "方案 " + (index + 1)), targets: targets(item.targets) };
   });
+  const preview = option(raw.preview, ["source", "player", "ai"]);
+  const previousPurpose = isText(raw.protocolId) && raw.protocolId ? "protocol" : preview === "player" ? "preview" : "test";
   return {
+    purpose: option(raw.purpose, [previousPurpose, "test", "preview", "protocol"]),
     input: text(raw.input), templateId: text(raw.templateId), scriptId: text(raw.scriptId),
+    ...(isText(raw.protocolId) && raw.protocolId ? {
+      protocolId: raw.protocolId, protocolAliases: raw.protocolAliases === true,
+      protocolExpectation: raw.protocolExpectation === "invalid" ? "invalid" as const : "valid" as const,
+    } : {}),
     mode: option(raw.mode, ["single", "sequence", "compare"]),
     stage, options, macroText: text(raw.macroText, JSON.stringify(options.macros, null, 2)),
-    preview: option(raw.preview, ["source", "player", "ai"]),
+    preview,
     width: Math.min(1920, Math.max(240, width)), theme: option(raw.theme, ["light", "dark"]),
     layout: option(raw.layout, ["columns", "rows", "switch"]),
     sequence: targets(raw.sequence), scenarios,

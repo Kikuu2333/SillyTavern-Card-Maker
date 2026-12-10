@@ -31,7 +31,7 @@ export interface ChatPanelController {
   /** ready = 已有生成内容，普通聊天自动进入修改模式 */
   phase: "design" | "ready";
   systemFor(mode: "chat" | "generate" | "modify"): string;
-  applyAiJson(obj: Record<string, unknown>, mode: "generate" | "modify"): ApplyResult;
+  applyAiJson(obj: Record<string, unknown>, mode: "generate" | "modify", raw?: string): ApplyResult;
 }
 
 interface CharacterCtx {
@@ -40,6 +40,7 @@ interface CharacterCtx {
   activeId: string | null;
   status: "designing" | "generated" | "modified";
   savedAt: Date | null;
+  replaceCards(cards: CharacterCard[]): void;
   selectCard(id: string): void;
   updateActive(patch: Partial<CharacterCard>): void;
   addCard(): CharacterCard;
@@ -106,7 +107,7 @@ export function CharacterProvider({ children }: { children: ReactNode }) {
     setUndoDepth(undoStackRef.current.length);
     setCards(cards.map((c) => (c.id === item.cardId
       ? {
-        ...item.card, embeddedWorldBookId: c.embeddedWorldBookId,
+        ...item.card, embeddedWorldBookId: c.embeddedWorldBookId, rpResources: c.rpResources,
         regexAssociations: cardRegexAssociations(c), regexIds: undefined,
         embeddedRegexIds: c.embeddedRegexIds, embeddedRegexSourceCardId: c.embeddedRegexSourceCardId,
       }
@@ -253,6 +254,7 @@ export function CharacterProvider({ children }: { children: ReactNode }) {
     activeId,
     status,
     savedAt,
+    replaceCards: setCards,
     selectCard,
     updateActive: updateActiveManual,
     addCard,

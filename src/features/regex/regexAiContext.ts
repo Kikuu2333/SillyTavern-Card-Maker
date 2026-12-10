@@ -6,7 +6,7 @@ import type { RegexAiTarget } from "./regexAiOperations";
 
 export const regexAiRules = [
   "返回单个 JSON 对象，可用 JSON 围栏。格式 {summary: 用途及预期行为, operations: [...], samples: [...]}。",
-  "只有正则库可被编辑。世界书、角色卡、工作区文档和参考数据仅供读取。不得以名称、索引、外部脚本 ID 或假造 ID 定位资源。",
+  "只有正则库可被编辑。世界书、输出协议、角色卡、工作区文档和参考数据仅供读取。不得以名称、索引、外部脚本 ID 或假造 ID 定位资源。",
   "已有资源使用目录中的稳定工作区 ID。新资源 ID 由程序分配。使用可选 tempId 给本批刚创建的资源命名，之后以 {tempId: 名称} 引用。根目录为 null。",
   "操作依序执行。op 取 create_folder（name,parentId,tempId）、create_script（fields,folderId,tempId）、update_script（id,fields）、patch_text（id,field,before,after,可选 start）、move_script（id,folderId）、delete_script（id）、create_group（name,scriptIds,tempId）、set_group_members（id,scriptIds）、add_group_member 或 remove_group_member（id,scriptId）。",
   "create_script 的 fields 必填 scriptName, findRegex, replaceString, trimStrings, placement, disabled, markdownOnly, promptOnly, runOnEdit, substituteRegex, minDepth, maxDepth。查找可使用 /表达式/flags，替换支持 {{match}}、$0、$1、$<name>。trimStrings 是字面文本数组。",
@@ -60,6 +60,7 @@ export function targetContext(library: RegexLibrary, target: RegexAiTarget, acti
       ...active.script, replaceString: include ? active.script.replaceString : undefined,
     },
     replacementLength: active.script.replaceString.length,
+    protocolBindings: active.protocolBindings,
     selection,
   } : undefined;
   return [
@@ -70,10 +71,10 @@ export function targetContext(library: RegexLibrary, target: RegexAiTarget, acti
 
 export function testReferencePart(value: WorkbenchReference, mode: "off" | "summary" | "full"): ContextPart[] {
   if (mode === "off") return [];
-  const { step, name, input, output, options, expected } = value;
+  const { step, name, input, output, options, expected, protocolReport } = value;
   const full = mode === "full";
   return [{ category: "precision", text: "实测结果（文本数据）\n" + JSON.stringify({
-    name, options, input: full ? input : undefined, inputLength: input.length,
+    name, options, protocolReport, input: full ? input : undefined, inputLength: input.length,
     output: full ? output ?? step?.result?.output : undefined, outputLength: (output ?? step?.result?.output)?.length,
     expected: full ? expected : undefined, expectedLength: expected?.length,
     source: step?.source, stage: step?.stage, configuration: step?.configuration, error: step?.error, skipped: step?.result?.skipped,

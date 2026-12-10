@@ -3,6 +3,7 @@ import { WorldBookReviewDialog } from "../features/worldbook/WorldBookReviewDial
 import { WorldBookPrecisionEditor } from "../features/worldbook/WorldBookPrecisionEditor";
 import LinkPanel from "../components/LinkPanel";
 import { indexWorldBook } from "../features/worldbook/folders";
+import { EntryProtocols } from "../features/protocol/ProtocolAssociations";
 import { FolderActions, WorldBookDialog, formatFolderPath, type FolderAction } from "../features/worldbook/WorldBookDialog";
 import { useWorldBookCtx } from "../features/worldbook/worldbookContext";
 import { worldBookBackupText } from "../features/worldbook/worldbookData";
@@ -598,6 +599,7 @@ function EntryCard({
             </label>
           </div>
 
+          <EntryProtocols entry={entry} update={onChange} />
           <label className="block">
             <span className="label">内容 Content</span>
             <textarea
