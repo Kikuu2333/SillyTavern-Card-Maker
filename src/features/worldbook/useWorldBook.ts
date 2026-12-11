@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useState } from "react";
 import {
   newEntry,
   newWorldBook,
@@ -12,26 +12,12 @@ import { genId } from "../../utils/id";
 import { addFolder, deleteFolder, moveEntries, moveFolder, renameFolder, reorderEntry, reorderFolder, type EntryReorder } from "./folders";
 import { copyWorldBook, loadWorldBooks, readWorldBookBackup } from "./worldbookData";
 
-function organizationChanged(previous: WorldBook[] | null, next: WorldBook[]) {
-  if (previous?.length !== next.length) return true;
-  return next.some((book, i) => {
-    const before = previous[i];
-    if (before === book) return false;
-    return before.id !== book.id || before.folders !== book.folders ||
-      before.entries.length !== book.entries.length || book.entries.some((entry, j) => {
-        const old = before.entries[j];
-        return old.id !== entry.id || old.folderId !== entry.folderId || old.displayOrder !== entry.displayOrder;
-      });
-  });
-}
-
 export function useWorldBooks() {
   const [books, setBooks] = useState<WorldBook[] | null>(null);
   const [activeId, setActiveId] = useState<string | null>(null);
   const [savedAt, setSavedAt] = useState<Date | null>(null);
   const [saveError, setSaveError] = useState("");
   const [saveAttempt, setSaveAttempt] = useState(0);
-  const queuedBooks = useRef<WorldBook[] | null>(null);
 
   useEffect(() => {
     void loadWorkspace().then((ws) => {
@@ -45,32 +31,16 @@ export function useWorldBooks() {
   useEffect(() => {
     if (!books) return;
     let current = true;
-    const save = () => {
-      queuedBooks.current = books;
-      let failed = false;
-      void updateWorkspace({
-        worldbooks: books,
-        worldbook: undefined,
-        activeWorldBookId: activeId ?? undefined,
-      }, (error) => {
-        failed = true;
-        if (current) setSaveError(String(error));
-      }).then(() => {
-        if (!current || failed) return;
-        setSaveError("");
-        setSavedAt(new Date());
-      });
-    };
-    // 文件夹和归属变化直接排队保存；正文编辑继续使用原来的防抖间隔。
-    if (organizationChanged(queuedBooks.current, books)) {
-      save();
-      return () => { current = false; };
-    }
-    const timer = window.setTimeout(save, 500);
-    return () => {
-      current = false;
-      window.clearTimeout(timer);
-    };
+    void updateWorkspace({
+      worldbooks: books,
+      worldbook: undefined,
+      activeWorldBookId: activeId ?? undefined,
+    }).then((result) => {
+      if (!current) return;
+      setSaveError(result.ok ? "" : String(result.error));
+      if (result.ok) setSavedAt(new Date());
+    });
+    return () => { current = false; };
   }, [books, activeId, saveAttempt]);
 
   const activeBook = books?.find((b) => b.id === activeId) ?? books?.[0] ?? null;

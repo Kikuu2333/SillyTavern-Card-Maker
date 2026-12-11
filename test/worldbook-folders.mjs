@@ -254,7 +254,7 @@ test("编辑器备份往返保留内部 ID、空目录、显示顺序和扩展",
   assert.throws(() => readWorldBookBackup(backup.replace('"version": 1', '"version": 2')), /版本/);
 });
 
-test("复制世界书生成独立 ID，写盘重载后保留关系与第一批工作区数据", async () => {
+test("复制世界书生成独立 ID，写盘重载后保留关系与第一批工作区数据", async (t) => {
   let book = moveEntries(example(), new Set(["e1", "e2"]), "c");
   book = reorderEntry(book, "e2", "top");
   const copy = copyWorldBook(book);
@@ -269,21 +269,25 @@ test("复制世界书生成独立 ID，写盘重载后保留关系与第一批�
     apiProfiles: [{ id: "synthetic", name: "测试配置" }],
     chatSessions: { worldbook: { sessions: [{ id: "test", messages: [{ content: "合成附件".repeat(6000) }] }] } },
   };
-  let disk = JSON.stringify({ ...unrelated, worldbook: book });
-  globalThis.localStorage = { getItem: () => disk, setItem: (_key, json) => { disk = json; } };
+  const initial = JSON.stringify({ ...unrelated, worldbook: book });
+  const disk = new Map([["stcm.workspace", initial]]);
+  Object.defineProperty(navigator, "locks", { configurable: true, value: { request: async (_key, run) => run() } });
+  t.after(() => { delete navigator.locks; });
+  globalThis.localStorage = { getItem: (key) => disk.get(key) ?? null, setItem: (key, json) => disk.set(key, json) };
   const first = await import("./tmp-worldbook-workspace.mjs?first");
   await first.loadWorkspace();
   await first.updateWorkspace({ worldbooks: [book, copy], worldbook: undefined, activeWorldBookId: copy.id });
   const second = await import("./tmp-worldbook-workspace.mjs?second");
   const saved = await second.loadWorkspace();
+  assert.equal(disk.get("stcm.workspace.recovery"), initial);
   const reloaded = loadWorldBooks(saved);
   assert.equal(saved.activeWorldBookId, copy.id);
   assert.deepEqual(organization(reloaded[0]), organization(book));
   assert.deepEqual(organization(reloaded[1]), organization(copy));
   await second.updateWorkspace({ worldbooks: reloaded.filter((b) => b.id !== book.id) });
-  assert.deepEqual(loadWorldBooks(JSON.parse(disk)), [copy]);
+  assert.deepEqual(loadWorldBooks(JSON.parse(disk.get("stcm.workspace"))), [copy]);
   await second.updateWorkspace({ worldbooks: [], activeWorldBookId: undefined });
-  const empty = JSON.parse(disk);
+  const empty = JSON.parse(disk.get("stcm.workspace"));
   assert.deepEqual(loadWorldBooks(empty), []);
   for (const [key, value] of Object.entries(unrelated)) assert.deepEqual(empty[key], value);
 });

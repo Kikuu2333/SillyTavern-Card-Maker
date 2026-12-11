@@ -67,8 +67,6 @@ export function useChat(feature: FeatureKey) {
   const [streaming, setStreaming] = useState(false);
   const abortRef = useRef<AbortController | null>(null);
   const loadedRef = useRef(false);
-  const referencesChanged = useRef(false);
-  const timerRef = useRef<number | undefined>(undefined);
 
   useEffect(() => {
     void loadWorkspace().then((ws) => {
@@ -104,29 +102,15 @@ export function useChat(feature: FeatureKey) {
     });
   }, [feature]);
 
-  // 持久化（debounce；按 feature 合并）
   useEffect(() => {
     if (!loadedRef.current || sessions === null) return;
-    window.clearTimeout(timerRef.current);
-    const persist = () => {
-      void loadWorkspace().then((ws) => {
-        const all = ws.chatSessions ?? {};
-        let failed = false;
-        void updateWorkspace({
-          chatSessions: { ...all, [feature]: { sessions, activeId: activeId ?? undefined } },
-        }, (error) => {
-          failed = true;
-          setSaveError(`保存聊天记录失败（请检查可用存储空间）：${String(error)}`);
-        }).then(() => { if (!failed) setSaveError(""); });
-      });
-    };
-    if (referencesChanged.current) {
-      referencesChanged.current = false;
-      persist();
-    } else {
-      timerRef.current = window.setTimeout(persist, 500);
-    }
-    return () => window.clearTimeout(timerRef.current);
+    let current = true;
+    void updateWorkspace((ws) => ({
+      chatSessions: { ...ws.chatSessions, [feature]: { sessions, activeId: activeId ?? undefined } },
+    })).then((result) => {
+      if (current) setSaveError(result.ok ? "" : "保存聊天记录失败：" + String(result.error));
+    });
+    return () => { current = false; };
   }, [sessions, activeId, feature]);
 
   const activeSession =
@@ -387,7 +371,6 @@ export function useChat(feature: FeatureKey) {
 
   const setWorldBookReferences = (targetKey: string, selection: WorldBookReferences) => {
     if (sessions === null) return;
-    referencesChanged.current = true;
     if (activeSession) {
       patchSession(activeSession.id, (session) => ({
         ...session,
@@ -405,7 +388,6 @@ export function useChat(feature: FeatureKey) {
 
   const setResourceScope = (id: string | null, change: (scope: ChatResourceScope) => ChatResourceScope) => {
     if (sessions === null) return;
-    referencesChanged.current = true;
     const empty = emptyResourceScope;
     if (!id) {
       const session: ChatSession = {

@@ -390,14 +390,17 @@ dependencies = [
 name = "card-maker"
 version = "0.12.0"
 dependencies = [
+ "reqwest 0.12.28",
  "serde",
  "serde_json",
+ "sha2",
  "tauri",
  "tauri-build",
  "tauri-plugin-dialog",
  "tauri-plugin-fs",
  "tauri-plugin-http",
  "tauri-plugin-opener",
+ "tokio",
  "window-vibrancy 0.5.3",
 ]
 

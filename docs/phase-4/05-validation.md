@@ -1,4 +1,6 @@
-# 05 · 技术验证记录
+# 05 · 4.0 技术验证记录
+
+4.1 的 [生产容量、回归与 Windows 验收记录](06-art-assets.md) 单列。
 
 基线 `494a4a9fcab7ffe1ec240809144e78093304242b`。环境为 Debian 13 Cloud、3 vCPU（AMD EPYC 9V74）、Node 24.22.3、Chromium 156.0.8078.79、DOMPurify 3.5.1。仅使用合成资料。Chromium 的 Linux SUID 进程沙箱在此工作区无法启动，按仓库测试入口使用 `CHROMIUM_NO_SANDBOX=1` 重跑。HTML iframe 的来源、sandbox 与 CSP 断言仍独立执行；本轮未验证浏览器进程级隔离。运行说明见 [原型 README](../../test/phase-4-prototype/README.md)。
 

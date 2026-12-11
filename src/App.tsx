@@ -1,4 +1,4 @@
-import { useEffect, useState } from "react";
+import { lazy, Suspense, useEffect, useState } from "react";
 import { PAGES, type PageId } from "./types";
 import { simulationKey, type SimulationSelection } from "./features/simulation/simulation";
 import { useSimulation } from "./features/simulation/useSimulation";
@@ -20,10 +20,13 @@ import { useProtocols } from "./features/protocol/protocolContext";
 import { useProtocolAuthoring } from "./features/protocol/useProtocolAuthoring";
 import SettingsPage from "./pages/SettingsPage";
 import { useCharacterCtx } from "./features/character/characterContext";
-import { useWorldBookCtx } from "./features/worldbook/worldbookContext";
 import { usePresetCtx } from "./features/preset/presetContext";
+import { useWorldBookCtx } from "./features/worldbook/worldbookContext";
 import { useWorkspace } from "./storage/workspaceContext";
+import { WorkspaceSaveIndicator } from "./storage/WorkspaceGate";
 import { THEME_LABELS, type ThemeId } from "./storage/workspace";
+
+const ArtPage = lazy(() => import("./pages/ArtPage"));
 
 /**
  * 所有页面常驻（hidden 切换）：聊天记录与流式输出不中断。
@@ -35,7 +38,7 @@ export default function App() {
   const character = useCharacterCtx();
   const worldbook = useWorldBookCtx();
   const preset = usePresetCtx();
-  const { savedAt: regexSavedAt, library: regexLibrary } = useRegexLibrary();
+  const { library: regexLibrary } = useRegexLibrary();
   const work = useRegexWorkbench();
   const protocols = useProtocols();
   const protocolChat = useChat("protocol");
@@ -114,6 +117,7 @@ export default function App() {
       openSimulation={(groupId) => simulate(groupId ? { queue: [{ kind: "group", id: groupId }] } : undefined)}
       repair={(evidence) => { protocolAi.referSimulation(evidence); setPage("protocol"); }}
       aiOpen={regexAiOpen} toggleAi={() => setRegexAiOpen(!regexAiOpen)} />,
+    art: page === "art" && <Suspense fallback={<p className="p-4" role="status">正在打开美术资产库…</p>}><ArtPage /></Suspense>,
     archive: <ArchivePage />,
     settings: <SettingsPage />,
   };
@@ -130,14 +134,6 @@ export default function App() {
       window.removeEventListener("drop", preventFileNavigation);
     };
   }, []);
-
-  // 自动保存时间：显示最近一次保存
-  const savedTimes = [character.savedAt, worldbook.savedAt, preset.savedAt, regexSavedAt].filter(
-    (t): t is Date => t instanceof Date,
-  );
-  const latestSaved = savedTimes.length
-    ? new Date(Math.max(...savedTimes.map((t) => t.getTime())))
-    : null;
 
   return (
     <div className="flex h-full flex-col bg-bg text-text">
@@ -162,12 +158,7 @@ export default function App() {
           ))}
         </nav>
         <div className="flex-1" />
-        {latestSaved && (
-          <span className="hidden whitespace-nowrap text-xs text-muted md:inline">
-            已自动保存{" "}
-            {latestSaved.toLocaleTimeString("zh-CN", { hour12: false })}
-          </span>
-        )}
+        <WorkspaceSaveIndicator />
         <select
           className="rounded-md border border-border bg-panel-2 px-2 py-1 text-xs text-muted"
           value={theme}

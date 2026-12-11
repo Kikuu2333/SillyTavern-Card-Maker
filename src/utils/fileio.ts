@@ -64,13 +64,14 @@ export async function exportBinaryFile(
   defaultName: string,
   data: Uint8Array,
   createNew = false,
+  extensions: string[] = ["png"],
 ): Promise<boolean> {
   if (isTauri()) {
     const { save } = await import("@tauri-apps/plugin-dialog");
     const { writeFile } = await import("@tauri-apps/plugin-fs");
     const path = await save({
       defaultPath: defaultName,
-      filters: [{ name: "PNG", extensions: ["png"] }],
+      filters: [{ name: extensions.join(", ").toUpperCase(), extensions }],
     });
     if (typeof path !== "string") return false;
     await writeFile(path, data, { createNew });

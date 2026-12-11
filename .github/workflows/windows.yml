@@ -48,6 +48,10 @@ jobs:
           pnpm test:output-protocol-browser
           pnpm test:phase-24
           pnpm test:phase-24-browser
+          pnpm test:phase-41
+          pnpm test:phase-41-browser
+          pnpm build
+          cargo test --manifest-path src-tauri/Cargo.toml --locked --release --lib
       - name: Build Windows installer
         run: pnpm tauri build --bundles nsis -- --locked
       - uses: actions/upload-artifact@v4

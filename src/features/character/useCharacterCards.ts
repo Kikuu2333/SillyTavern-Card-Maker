@@ -55,7 +55,6 @@ export function useCharacterCards() {
   const [activeId, setActiveId] = useState<string | null>(null);
   const [savedAt, setSavedAt] = useState<Date | null>(null);
   const loadedRef = useRef(false);
-  const timerRef = useRef<number | undefined>(undefined);
 
   useEffect(() => {
     void (async () => {
@@ -82,14 +81,10 @@ export function useCharacterCards() {
   // 自动保存：修改后 500ms debounce（需求四十八）
   useEffect(() => {
     if (!loadedRef.current || !cards) return;
-    window.clearTimeout(timerRef.current);
-    timerRef.current = window.setTimeout(() => {
-      void updateWorkspace({
-        characters: cards,
-        activeCharacterId: activeId ?? undefined,
-      }).then(() => setSavedAt(new Date()));
-    }, 500);
-    return () => window.clearTimeout(timerRef.current);
+    void updateWorkspace({
+      characters: cards,
+      activeCharacterId: activeId ?? undefined,
+    }).then((result) => { if (result.ok) setSavedAt(new Date()); });
   }, [cards, activeId]);
 
   // 兜底：activeId 指向不存在/已删除的卡时显示第一张，

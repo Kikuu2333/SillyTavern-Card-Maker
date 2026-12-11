@@ -518,3 +518,11 @@ Windows x64 NSIS 随 PR 的 Windows 工作流构建。Windows 安装、真实模
 - 模拟对话记录存于独立的工作区字段。处理管线复用正则 Worker、消息层及提示词层管线和隔离的玩家预览。手动规则注入和发送上下文可在单轮中核对。测试使用合成资源，已有正式资源仅在用户确认协同计划后修改。
 
 验收时运行 `pnpm test:phase-24`、`pnpm test:phase-24-browser` 和现有回归。可给浏览器测试设置 `STCM_TEST_LOCAL_MODEL` 指向本地 OpenAI Compatible 测试端点，由本地模型执行模拟请求。Windows 运行产物名称为 `SillyTavern-Card-Maker-Windows-x64`。安装后分别在 SillyTavern 与华灯导入保留、合并、替换三个文件，核对启用、顺序及客户端映射，再复测规范、漏项、陌生字段和多条私信。
+
+## 第四阶段 4.1 维护与验收
+
+- `src/storage/workspacePersistence.ts` 维护共享工作区的读状态、暂存快照、串行写入、真实成功结果与重试。API 调用方检查 `{ ok, error }`。对共享映射传入读取最新暂存值的函数，避免两个调用方以旧值互相覆盖。`WorkspaceGate` 在读取损坏和未知版本时阻止旧 Provider 启动。
+- `src-tauri/src/workspace_storage.rs` 按应用数据目录解析路径，使用文件锁与期望 SHA‑256 判定外部更新。同步临时文件后同目录替换，旧格式迁移及恢复可先写原件恢复点。浏览器沿用 localStorage，同源写用 Web Locks 或 IndexedDB 小事务协调。
+- `src/features/art/storage.ts` 管理 `stcm.art` 的目录和哈希寻址内容，同一 IndexedDB 事务维护目录世代、恢复点与可达 Blob。`model.ts` 提供跟随/固定引用、反查、AI 安全目录和修订回收。大型内容独立于 `workspace.json`，完整备份格式为 `stcm-art-assets` schemaVersion 1。
+- `ContextMenu` 在 Portal 中渲染并限制窗口位置。页面使用 `contextMenuAnchor` 接入目标表面，可复用 `ContextAction[]` 作为普通按钮入口和右键入口。业务函数统一处理忙碌状态、引用、事务、确认与结果。编辑控件保留原生菜单。
+- `src/features/art/svg.ts` 维护静态 SVG 白名单。改动安全策略时增 `SVG_POLICY`，补上预览和原件回归。图床只走 `image_preview.rs` 的专用命令或符合限制的普通浏览器请求。Windows 实机验收、原生环境限制与运行命令见 [4.1 实施记录](docs/phase-4/06-art-assets.md)。

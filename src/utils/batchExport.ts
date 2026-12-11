@@ -5,7 +5,7 @@ export type BatchContents = string | Uint8Array;
 export interface BatchFile {
   name: string;
   fallback: string;
-  extension: "json" | "card.png";
+  extension: "json" | "card.png" | "svg";
   contents: () => { data: BatchContents; note?: string } | Promise<{ data: BatchContents; note?: string }>;
 }
 
@@ -37,7 +37,7 @@ export async function chooseBatchTarget(): Promise<BatchTarget | null> {
   };
 }
 
-function safeStem(name: string, fallback: string): string {
+export function safeStem(name: string, fallback: string): string {
   const clean = name.trim().replace(/[<>:"/\\|?*\u0000-\u001f]/g, "_");
   const stem = [...clean].slice(0, 100).join("").replace(/[. ]+$/, "") || fallback;
   return /^(?:con|prn|aux|nul|com[0-9¹²³]|lpt[0-9¹²³])(?:[. ]|$)/i.test(stem) ? "_" + stem : stem;

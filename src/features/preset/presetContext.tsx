@@ -116,7 +116,6 @@ export function PresetProvider({ children }: { children: ReactNode }) {
   const [undoDepth, setUndoDepth] = useState(0);
   const undoStackRef = useRef<{ presetId: string; preset: Preset }[]>([]);
   const loadedRef = useRef(false);
-  const timerRef = useRef<number | undefined>(undefined);
   const { activeProfileId, apiProfiles, customPrompts, pushSnapshot } = useWorkspace();
 
   useEffect(() => {
@@ -134,14 +133,10 @@ export function PresetProvider({ children }: { children: ReactNode }) {
 
   useEffect(() => {
     if (!loadedRef.current || !presets) return;
-    window.clearTimeout(timerRef.current);
-    timerRef.current = window.setTimeout(() => {
-      void updateWorkspace({
-        presets,
-        activePresetId: activeId ?? undefined,
-      }).then(() => setSavedAt(new Date()));
-    }, 500);
-    return () => window.clearTimeout(timerRef.current);
+    void updateWorkspace({
+      presets: presets,
+      activePresetId: activeId ?? undefined,
+    }).then((result) => { if (result.ok) setSavedAt(new Date()); });
   }, [presets, activeId]);
 
   const activePreset = useMemo(
@@ -241,7 +236,6 @@ export function PresetProvider({ children }: { children: ReactNode }) {
     if (!presets || !regex.ready || (replace && !presets.includes(replace))) return false;
     const library = modify ? regex.updateLibrary(modify, "together") : undefined;
     const next = replace ? presets.map((item) => item.id === replace.id ? preset : item) : [...presets, preset];
-    window.clearTimeout(timerRef.current);
     setPresets(next);
     setActiveId(preset.id);
     setError("");

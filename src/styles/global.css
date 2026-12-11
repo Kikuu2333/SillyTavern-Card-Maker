@@ -390,3 +390,9 @@ body {
     @apply rounded-lg border border-border bg-panel;
   }
 }
+
+.art-checker {
+  background-color: var(--color-panel-2);
+  background-image: conic-gradient(rgb(128 128 128 / 18%) 25%, transparent 0 50%, rgb(128 128 128 / 18%) 0 75%, transparent 0);
+  background-size: 16px 16px;
+}

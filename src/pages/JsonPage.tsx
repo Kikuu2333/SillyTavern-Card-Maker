@@ -23,7 +23,6 @@ export default function JsonPage() {
   const [undoDepth, setUndoDepth] = useState(0);
   const undoStackRef = useRef<string[]>([]);
   const loadedRef = useRef(false);
-  const timerRef = useRef<number | undefined>(undefined);
   const abortRef = useRef<AbortController | null>(null);
 
   useEffect(() => {
@@ -35,11 +34,7 @@ export default function JsonPage() {
 
   useEffect(() => {
     if (!loadedRef.current || text === null) return;
-    window.clearTimeout(timerRef.current);
-    timerRef.current = window.setTimeout(() => {
-      void updateWorkspace({ jsonData: text });
-    }, 500);
-    return () => window.clearTimeout(timerRef.current);
+    void updateWorkspace({ jsonData: text });
   }, [text]);
 
   const resolveModel = () => {

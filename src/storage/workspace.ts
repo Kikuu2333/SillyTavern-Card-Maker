@@ -1,7 +1,6 @@
 import type { SimulationStore } from "../features/simulation/simulation";
 import type { OutputProtocol } from "../types/protocol";
 import type { RegexLibrary, RegexTextTemplate, RegexWorkbenchState } from "../types/regex";
-import { isTauri } from "../utils/fileio";
 import type { ApiProfile, FeatureKey } from "../ai/types";
 import type { LinkInjection, PrecisionReferences } from "../ai/authoringContext";
 import type { WorldBookReferences } from "../features/chat/worldBookReferences";
@@ -205,52 +204,7 @@ export interface Workspace {
   // 后续阶段扩展：
 }
 
-const LOCALSTORAGE_KEY = "stcm.workspace";
-
-let cache: Workspace | null = null;
-let writeQueue: Promise<void> = Promise.resolve();
-
-export async function loadWorkspace(): Promise<Workspace> {
-  if (cache) return cache;
-  try {
-    if (isTauri()) {
-      const { readTextFile, exists } = await import("@tauri-apps/plugin-fs");
-      const { appDataDir, join } = await import("@tauri-apps/api/path");
-      const path = await join(await appDataDir(), "workspace.json");
-      if (!(await exists(path))) return (cache = {});
-      cache = JSON.parse(await readTextFile(path)) as Workspace;
-    } else {
-      const raw = localStorage.getItem(LOCALSTORAGE_KEY);
-      cache = raw ? (JSON.parse(raw) as Workspace) : {};
-    }
-  } catch (e) {
-    console.error("读取工作区失败：", e);
-    cache = {};
-  }
-  return cache;
-}
-
-async function persist(ws: Workspace): Promise<void> {
-  if (isTauri()) {
-    const { invoke } = await import("@tauri-apps/api/core");
-    await invoke("write_workspace_snapshot", { content: JSON.stringify(ws, null, 2) });
-  } else {
-    localStorage.setItem(LOCALSTORAGE_KEY, JSON.stringify(ws));
-  }
-}
-
-/** 合并更新工作区（浅合并），串行写盘 */
-export function updateWorkspace(
-  patch: Partial<Workspace>,
-  onError?: (error: unknown) => void,
-): Promise<void> {
-  const snapshot: Workspace = { ...(cache ?? {}), ...patch };
-  cache = snapshot;
-  writeQueue = writeQueue
-    .then(() => persist(snapshot))
-    .catch((e) => {
-      console.error("保存工作区失败：", e);
-      onError?.(e);
-    });
-  return writeQueue;
-}
+export {
+  getWorkspaceStatus, loadWorkspace, restoreWorkspaceFile, retryWorkspaceSave,
+  subscribeWorkspace, updateWorkspace, workspaceDraft, workspaceOriginal,
+} from "./workspacePersistence";

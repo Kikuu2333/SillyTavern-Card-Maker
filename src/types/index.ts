@@ -4,6 +4,7 @@ export type PageId =
   | "preset"
   | "protocol"
   | "regex"
+  | "art"
   | "archive"
   | "settings";
 
@@ -31,6 +32,7 @@ export const PAGES: PageMeta[] = [
   },
   { id: "protocol", title: "输出协议", chatPlaceholder: "描述要创建或同步调整的 RP 输出、世界书规则和正则…" },
   { id: "regex", title: "正则", chatPlaceholder: "描述匹配规则、美化方案或测试问题…" },
+  { id: "art", title: "美术资产", chatPlaceholder: "" },
   {
     id: "archive",
     title: "存档",

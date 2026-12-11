@@ -23,7 +23,10 @@
     "test:output-protocol": "esbuild test/output-protocol.test.ts --bundle --platform=node --format=esm --outfile=test/tmp-output-protocol.mjs && node --test test/tmp-output-protocol.mjs",
     "test:output-protocol-browser": "node test/run-browser.mjs protocol",
     "test:phase-24": "esbuild test/phase-24.test.ts --bundle --platform=node --format=esm --outfile=test/tmp-phase-24.mjs && node --test test/tmp-phase-24.mjs",
-    "test:phase-24-browser": "node test/run-browser.mjs phase-24"
+    "test:phase-24-browser": "node test/run-browser.mjs phase-24",
+    "test:phase-41": "esbuild test/phase-41.test.ts --bundle --platform=node --format=esm --outfile=test/tmp-phase-41.mjs && node --test test/tmp-phase-41.mjs",
+    "test:phase-41-browser": "node test/run-browser.mjs phase-41",
+    "test:phase-41-performance": "node test/run-browser.mjs phase-41-performance"
   },
   "dependencies": {
     "@tailwindcss/vite": "^4.3.3",

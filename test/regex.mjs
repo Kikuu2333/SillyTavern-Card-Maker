@@ -46,9 +46,11 @@ test("独立正则对象、数组、未知枚举和 400,000+ 字符往返", () =
   assert.equal(globalThis.syntheticMarker, undefined);
 });
 
-test("库存、分组、工作区旧版及备份按稳定 ID 恢复", async () => {
+test("库存、分组、工作区旧版及备份按稳定 ID 恢复", async (t) => {
   const saved = new Map();
-  globalThis.localStorage = { getItem: (key) => saved.get(key), setItem: (key, value) => saved.set(key, value) };
+  Object.defineProperty(navigator, "locks", { configurable: true, value: { request: async (_key, run) => run() } });
+  t.after(() => { delete navigator.locks; });
+  globalThis.localStorage = { getItem: (key) => saved.get(key) ?? null, setItem: (key, value) => saved.set(key, value) };
   const a = createRegexResource(script);
   const b = createRegexResource({ ...script, replaceString: "b" });
   const sample = { id: "sample", name: "示例", input: "text", expected: "", options: defaultTestOptions };

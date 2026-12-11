@@ -37,7 +37,7 @@ interface WorkspaceCtx {
   activeSkillIds: (feature: FeatureKey) => string[];
   toggleSkill: (feature: FeatureKey, skillId: string) => void;
   links: Link[];
-  saveLinks: (links: Link[], patch?: Partial<Workspace>, onError?: (error: unknown) => void) => Promise<void>;
+  saveLinks: (links: Link[], patch?: Partial<Workspace>, onError?: (error: unknown) => void) => ReturnType<typeof updateWorkspace>;
   precisionReferences: Record<string, PrecisionReferences>;
   setPrecisionReferences: (bookId: string, value: PrecisionReferences) => void;
   /** 绑定/解绑两个对象（同类不可绑定） */
@@ -132,11 +132,9 @@ export function WorkspaceProvider({ children }: { children: ReactNode }) {
     Partial<Record<FeatureKey, string[]>>
   >({});
   const [precisionReferences, setPrecisionState] = useState<Record<string, PrecisionReferences>>({});
-  const setPrecisionReferences = async (bookId: string, value: PrecisionReferences) => {
-    const ws = await loadWorkspace();
-    const next = { ...ws.precisionReferences, [bookId]: value };
-    setPrecisionState(next);
-    void updateWorkspace({ precisionReferences: next });
+  const setPrecisionReferences = (bookId: string, value: PrecisionReferences) => {
+    setPrecisionState((previous) => ({ ...previous, [bookId]: value }));
+    void updateWorkspace((ws) => ({ precisionReferences: { ...ws.precisionReferences, [bookId]: value } }));
   };
   const [links, setLinksState] = useState<Link[]>([]);
   const [efforts, setEfforts] = useState<Partial<Record<FeatureKey, ReasoningEffort>>>(
@@ -148,8 +146,6 @@ export function WorkspaceProvider({ children }: { children: ReactNode }) {
   const [workspaces, setWorkspaces] = useState<
     Partial<Record<FeatureKey, WorkspaceConfig>>
   >({});
-  const timerRef = useRef<number | undefined>(undefined);
-  const promptTimerRef = useRef<number | undefined>(undefined);
 
   useEffect(() => {
     void loadWorkspace().then((ws) => {
@@ -197,10 +193,7 @@ export function WorkspaceProvider({ children }: { children: ReactNode }) {
 
   const setApiProfiles = (next: ApiProfile[]) => {
     setProfilesState(next);
-    window.clearTimeout(timerRef.current);
-    timerRef.current = window.setTimeout(() => {
-      void updateWorkspace({ apiProfiles: next });
-    }, 500);
+    void updateWorkspace({ apiProfiles: next });
   };
 
   const setActiveProfile = (feature: FeatureKey, profileId: string | undefined) => {
@@ -212,14 +205,8 @@ export function WorkspaceProvider({ children }: { children: ReactNode }) {
   };
 
   const setCustomPrompt = (feature: FeatureKey, text: string) => {
-    setCustomPromptsState((prev) => {
-      const next = { ...prev, [feature]: text };
-      window.clearTimeout(promptTimerRef.current);
-      promptTimerRef.current = window.setTimeout(() => {
-        void updateWorkspace({ prompts: next });
-      }, 500);
-      return next;
-    });
+    setCustomPromptsState((prev) => ({ ...prev, [feature]: text }));
+    void updateWorkspace((ws) => ({ prompts: { ...ws.prompts, [feature]: text } }));
   };
 
   const setTheme = (t: ThemeId) => {
