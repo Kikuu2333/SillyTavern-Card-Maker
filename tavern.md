@@ -248,10 +248,10 @@ ChatPanel 接收可选 `controller`（character/worldbook/preset 各自提供）
 
 ## 9. Tauri 侧
 
-- `lib.rs`：注册 opener/dialog/fs/http 四插件，**无业务命令**（保持 Rust 最薄）
+- `lib.rs` 注册 opener、dialog、fs、http 插件以及窗口效果、工作区原子保存和受限图床预览命令。
 - capabilities：`http:default` + scope `https://**`/`http://**`；fs 读写文本 + mkdir/exists + scope `**`；dialog 默认
-- 版本号三处同步：package.json / tauri.conf.json / Cargo.toml（当前 0.10.1）
-- 打包：`bundle.targets: ["nsis"]` → `src-tauri/target/release/bundle/nsis/SillyTavern Card Maker_0.10.1_x64-setup.exe`
+- 应用版本在 package.json、tauri.conf.json、Cargo.toml 和 Cargo.lock 的 card-maker 条目中同步。当前版本为 0.13.0。
+- 打包：`bundle.targets: ["nsis"]` → `src-tauri/target/release/bundle/nsis/SillyTavern Card Maker_0.13.0_x64-setup.exe`
 
 ---
 

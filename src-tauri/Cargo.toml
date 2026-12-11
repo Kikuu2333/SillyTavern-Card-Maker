@@ -1,6 +1,6 @@
 [package]
 name = "card-maker"
-version = "0.12.0"
+version = "0.13.0"
 description = "SillyTavern Card Maker"
 authors = ["you"]
 edition = "2021"

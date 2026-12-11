@@ -2,7 +2,7 @@
 
 **本地运行的 SillyTavern 内容制作工具** —— 和 AI 聊着天，把角色卡、世界书、预设做出来。
 
- ![Version](https://img.shields.io/badge/version-0.12.0-blue) ![Platform](https://img.shields.io/badge/platform-Windows%2010%2F11-0078D4) ![License](https://img.shields.io/badge/用途-个人学习交流-green)
+ ![Version](https://img.shields.io/badge/version-0.13.0-blue) ![Platform](https://img.shields.io/badge/platform-Windows%2010%2F11-0078D4) ![License](https://img.shields.io/badge/用途-个人学习交流-green)
 
 不需要服务器、不需要注册账号、不需要云同步。你的所有数据只保存在自己电脑上。
 

@@ -48,8 +48,14 @@ jobs:
           pnpm test:output-protocol-browser
           pnpm test:phase-24
           pnpm test:phase-24-browser
+      - name: Run phase 4.1 asset and storage tests
+        run: |
           pnpm test:phase-41
           pnpm test:phase-41-browser
+      - name: Run phase 4.1 asset capacity tests
+        run: pnpm test:phase-41-performance
+      - name: Run Rust unit tests
+        run: |
           pnpm build
           cargo test --manifest-path src-tauri/Cargo.toml --locked --release --lib
       - name: Build Windows installer
